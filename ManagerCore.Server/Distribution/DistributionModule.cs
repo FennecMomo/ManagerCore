@@ -1,9 +1,47 @@
+using ManagerCore.Server.Platform;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Net.Http.Headers;
+
 namespace ManagerCore.Server.Distribution;
 
 public static class DistributionModule
 {
-    public const bool Enabled = false;
-    // The module is registered beside feedback. Future releases depend on Software, not Feedback.
-    public static IServiceCollection AddDistributionModule(this IServiceCollection services) => services;
-    public static void MapDistributionModule(this WebApplication app) { }
+    public const bool Enabled = true;
+    public static IServiceCollection AddDistributionModule(this IServiceCollection services) => services.AddSingleton<PackageStorage>();
+    public static void MapDistributionModule(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/v1/distribution").RequireAuthorization();
+        group.MapGet("/market", async (PlatformDbContext db) =>
+        {
+            var software = await db.Software.AsNoTracking().OrderBy(x => x.Name).ToArrayAsync();
+            var releases = (await db.Releases.AsNoTracking().ToArrayAsync()).GroupBy(x => x.SoftwareId)
+                .ToDictionary(x => x.Key, x => x.MaxBy(r => Version.Parse(r.Version))!);
+            var publishers = await db.Users.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.UserName);
+            return Results.Ok(new { items = software.Select(x => new { x.Id, x.Name, x.Description, publisher = publishers.GetValueOrDefault(x.OwnerId), release = releases.TryGetValue(x.Id, out var latest) ? View(latest) : null }) });
+        });
+        group.MapGet("/software/{id:guid}/releases", async (Guid id, HttpContext http, PlatformDbContext db) =>
+        {
+            if (!await Owns(db, http, id)) return Results.NotFound();
+            var releases = await db.Releases.AsNoTracking().Where(x => x.SoftwareId == id).ToArrayAsync();
+            return Results.Ok(new { items = releases.OrderByDescending(x => Version.Parse(x.Version)).Select(View) });
+        });
+        group.MapPost("/software/{id:guid}/releases", async (Guid id, HttpContext http, PlatformDbContext db, PackageStorage storage, CancellationToken token) =>
+        {
+            if (!await Owns(db, http, id)) return Results.NotFound();
+            var limit = http.Features.Get<IHttpMaxRequestBodySizeFeature>();
+            if (limit is { IsReadOnly: false }) limit.MaxRequestBodySize = PackageStorage.MaxRequestBytes;
+            if (http.Request.ContentLength > PackageStorage.MaxRequestBytes) return Api.Error(413, "安装包最多 1 GiB。");
+            return await storage.PublishAsync(id, http, db, token);
+        }).Csrf();
+        group.MapGet("/releases/{id:guid}/download", async (Guid id, PlatformDbContext db, PackageStorage storage) =>
+        {
+            var release = await db.Releases.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id);
+            if (release is null || !File.Exists(storage.PathFor(id))) return Results.NotFound();
+            return Results.File(storage.PathFor(id), "application/octet-stream", release.FileName,
+                lastModified: new DateTimeOffset(release.PublishedUtc), entityTag: new EntityTagHeaderValue('"' + release.Sha256 + '"'), enableRangeProcessing: true);
+        });
+    }
+    private static Task<bool> Owns(PlatformDbContext db, HttpContext http, Guid id) => db.Software.AnyAsync(x => x.Id == id && x.OwnerId == http.User.OwnerId());
+    private static object View(SoftwareRelease x) => new { x.Id, x.SoftwareId, x.Version, x.FileName, x.Size, x.Sha256, x.PublishedUtc, downloadUrl = $"/api/v1/distribution/releases/{x.Id}/download" };
 }

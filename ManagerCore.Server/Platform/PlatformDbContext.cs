@@ -1,4 +1,5 @@
 using ManagerCore.Server.Feedback;
+using ManagerCore.Server.Distribution;
 using ManagerCore.Server.Software;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -8,12 +9,16 @@ namespace ManagerCore.Server.Platform;
 
 public sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : IdentityDbContext<IdentityUser>(options)
 {
+    public DbSet<SoftwareRelease> Releases => Set<SoftwareRelease>();
     public DbSet<SoftwareRecord> Software => Set<SoftwareRecord>();
     public DbSet<FeedbackRecord> Feedback => Set<FeedbackRecord>();
     public DbSet<FeedbackAttachment> Attachments => Set<FeedbackAttachment>();
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<SoftwareRelease>().HasOne(x => x.Software).WithMany().HasForeignKey(x => x.SoftwareId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<SoftwareRelease>().HasIndex(x => new { x.SoftwareId, x.Version }).IsUnique();
+        builder.Entity<SoftwareRelease>().Property(x => x.PublishedUtc).HasConversion(value => value, value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
         builder.Entity<SoftwareRecord>().HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<SoftwareRecord>().HasIndex(x => x.OwnerId);
         builder.Entity<FeedbackRecord>().HasOne(x => x.Software).WithMany().HasForeignKey(x => x.SoftwareId).OnDelete(DeleteBehavior.Restrict);

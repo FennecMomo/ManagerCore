@@ -1,8 +1,8 @@
 const $ = id => document.getElementById(id);
 const categories = { Problem: '问题', Suggestion: '建议', Experience: '体验', Other: '其他' };
 const statuses = { PendingReview: '待接受', Accepted: '已接受', Rejected: '已拒绝', Completed: '已完成', UserClosed: '用户已关闭' };
-const views = { overview: '概览', software: '我的软件', feedback: '用户反馈', distribution: '软件分发', account: '账号设置' };
-const state = { user: null, software: [], csrf: null, csrfPromise: null, view: 'overview', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, filters: { softwareId: '', category: '', status: 'processing', query: '', page: 1, pageSize: 20 } };
+const views = { market: '应用市场', overview: '概览', software: '我的软件', feedback: '用户反馈', distribution: '软件分发', account: '账号设置' };
+const state = { user: null, software: [], csrf: null, csrfPromise: null, view: 'market', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, filters: { softwareId: '', category: '', status: 'processing', query: '', page: 1, pageSize: 20 } };
 let toastTimer, searchTimer;
 
 function el(tag, className, text) {
@@ -82,7 +82,8 @@ async function api(url, options = {}) {
   const headers = { Accept: 'application/json', ...options.headers };
   if (method !== 'GET' && method !== 'HEAD') headers['X-CSRF-Token'] = await csrf();
   let body;
-  if (options.body !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(options.body); }
+  if (options.body instanceof FormData) body = options.body;
+  else if (options.body !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(options.body); }
   const response = await fetch(url, { method, headers, body, credentials: 'same-origin', cache: 'no-store' });
   const text = await response.text();
   let payload;
@@ -118,7 +119,7 @@ function jumpFeedback(softwareId = '', id = null) {
 }
 async function renderRoute() {
   if (!state.user) return;
-  const name = location.hash.slice(1).split('?')[0]; state.view = views[name] ? name : 'overview';
+  const name = location.hash.slice(1).split('?')[0]; state.view = views[name] ? name : 'market';
   const ticket = ++state.renderTicket; state.detail = null; state.detailTicket++;
   closeSidebar();
   $('breadcrumbTitle').textContent = views[state.view]; document.title = `ManagerCore · ${views[state.view]}`;
@@ -126,10 +127,11 @@ async function renderRoute() {
   const current = state.view;
   $('content').replaceChildren(loading());
   try {
-    if (current === 'overview') await renderOverview(ticket);
+    if (current === 'market') await renderMarket(ticket);
+    else if (current === 'overview') await renderOverview(ticket);
     else if (current === 'software') renderSoftware(ticket);
     else if (current === 'feedback') renderFeedback(ticket);
-    else if (current === 'distribution') renderDistribution(ticket);
+    else if (current === 'distribution') await renderDistribution(ticket);
     else renderAccount(ticket);
   } catch (error) { if (ticket === state.renderTicket && state.user) $('content').replaceChildren(errorCard(error, renderRoute)); }
 }
@@ -154,7 +156,7 @@ async function renderOverview(ticket) {
   else for (const issue of recent.items) { const row = button('', 'recent-feedback', () => jumpFeedback(issue.softwareId, issue.id)), copy = el('div'); copy.append(el('strong', '', issue.title), el('small', '', `${issue.softwareName} · ${categories[issue.category] || issue.category} · ${date(issue.updatedUtc, true)}`)); row.append(el('span', 'recent-icon', '▤'), copy, badge(issue.status)); recentCard.append(row); }
   recentCard.append(el('div', 'section-note', `共收到 ${stats.total ?? 0} 条反馈 · ${stats.userClosed ?? 0} 条已由提交者关闭`));
   const quick = el('section', 'card'), quickHead = el('div', 'card-heading'); quickHead.append(el('h2', '', '常用操作')); quick.append(quickHead); const quickList = el('div', 'quick-list');
-  for (const [icon, title, subtitle, action] of [['＋', '登记新软件', '创建专属软件空间', () => openSoftware()], ['⌘', '接入反馈 API', '获取软件 ID 与接入示例', () => navigate('software')], ['↥', '了解软件分发', '预留版本与安装包分发入口', () => navigate('distribution')]]) { const row = button('', 'quick-item', action), copy = el('div'); copy.append(el('strong', '', title), el('small', '', subtitle)); row.append(el('span', 'quick-icon', icon), copy, el('span', '', '›')); quickList.append(row); }
+  for (const [icon, title, subtitle, action] of [['＋', '登记新软件', '创建专属软件空间', () => openSoftware()], ['⌘', '接入反馈 API', '获取软件 ID 与接入示例', () => navigate('software')], ['↥', '发布新版本', '上传安装包，上架应用市场', () => navigate('distribution')]]) { const row = button('', 'quick-item', action), copy = el('div'); copy.append(el('strong', '', title), el('small', '', subtitle)); row.append(el('span', 'quick-icon', icon), copy, el('span', '', '›')); quickList.append(row); }
   quick.append(quickList); grid.append(recentCard, quick); wrap.append(grid); $('content').replaceChildren(wrap);
 }
 function renderSoftware(ticket) {
@@ -249,14 +251,71 @@ async function updateStatus(id, status, rejectionReason = null) {
   if (state.view === 'feedback') await Promise.all([loadFeedback(), loadDetail(id)]);
   toast(status === 'Rejected' ? '反馈已拒绝，原因已保存。' : status === 'Completed' ? '反馈已标记完成。' : '反馈已接受。');
 }
-function renderDistribution(ticket) {
+async function renderMarket(ticket) {
+  const result = await api('/api/v1/distribution/market');
   if (ticket !== state.renderTicket) return;
-  const wrap = el('div'); wrap.append(pageHeading('软件分发', '软件管理中心的版本与安装包分发入口。'));
-  const card = el('section', 'card distribution-card'), visual = el('div', 'distribution-visual'); visual.append(el('span', '', '↥')); const copy = el('div', 'distribution-copy');
-  copy.append(badge('待接入', 'category'), el('h2', '', '为下一次发布，留好位置'), el('p', '', '软件分发是管理中心的独立模块。版本登记、安装包上传与下载能力接入后，可以从这里管理每款软件的发布内容。'));
-  const choices = select([['', '选择软件，查看分发空间'], ...state.software.map(item => [item.id, item.name])], ''); choices.setAttribute('aria-label', '选择分发软件'); const chosen = el('p', 'integration-note'); choices.addEventListener('change', () => { const item = state.software.find(item => item.id === choices.value); chosen.textContent = item ? `已选择 ${item.name}。该软件的分发能力尚未接入。` : ''; });
-  copy.append(choices, chosen); if (!state.software.length) copy.append(button('先登记软件 →', 'text-button', () => openSoftware())); card.append(visual, copy); wrap.append(card);
-  const note = el('section', 'card distribution-note'); note.append(el('span', '', '◇'), el('p', '', '反馈与分发共享软件身份，各自独立管理。当前已提供软件登记和反馈处理；分发页面暂不提供上传、发布或下载操作。')); wrap.append(note); $('content').replaceChildren(wrap);
+  const wrap = el('div'); wrap.append(pageHeading('应用市场', '发现团队的软件，下载最新发布版本。', [button('发布应用 →', 'button primary', () => navigate('distribution'))]));
+  const toolbar = el('div', 'market-toolbar'), search = el('input', 'filter-control'); search.type = 'search'; search.placeholder = '搜索应用、简介或发布者'; search.setAttribute('aria-label', '搜索应用');
+  const count = el('span', 'muted'); toolbar.append(search, count); wrap.append(toolbar);
+  const grid = el('section', 'market-grid'); grid.setAttribute('aria-label', '所有应用');
+  const draw = () => {
+    const query = search.value.trim().toLocaleLowerCase();
+    const items = result.items.filter(item => `${item.name} ${item.description} ${item.publisher}`.toLocaleLowerCase().includes(query));
+    count.textContent = `${items.length} 款应用`; grid.replaceChildren();
+    for (const item of items) {
+      const card = el('article', 'card market-card'), top = el('div', 'market-card-top');
+      top.append(el('div', 'software-symbol', avatar(item.name)), badge(item.release ? `v${item.release.version}` : '未发布', 'category'));
+      const description = el('p', 'market-description', item.description || '暂无应用简介'); description.title = item.description || '';
+      const publisher = el('p', 'market-publisher', `发布者 · ${item.publisher || '—'}`);
+      card.append(top, el('h2', '', item.name), description, publisher);
+      if (item.release) {
+        const download = el('a', 'button primary full-width', '↓ 下载'); download.href = item.release.downloadUrl; download.setAttribute('download', item.release.fileName);
+        card.append(el('p', 'market-file', `${size(item.release.size)} · ${item.release.fileName}`), download);
+      } else { const unavailable = button('暂无安装包', 'button secondary full-width'); unavailable.disabled = true; card.append(el('p', 'market-file', '等待发布者上传'), unavailable); }
+      grid.append(card);
+    }
+    if (!items.length) grid.append(empty('▦', query ? '没有找到匹配的应用' : '应用市场还没有软件', query ? '试试其他名称或发布者。' : '在“我的软件”登记应用，再到“软件分发”上传安装包。'));
+  };
+  search.addEventListener('input', draw); draw(); wrap.append(grid); $('content').replaceChildren(wrap);
+}
+
+async function renderDistribution(ticket) {
+  if (ticket !== state.renderTicket) return;
+  const wrap = el('div'); wrap.append(pageHeading('软件分发', '上传版本与安装包，发布后所有登录用户均可从应用市场下载。'));
+  if (!state.software.length) { const card = el('section', 'card'); card.append(empty('↥', '先登记一款软件', '登记后即可在这里发布版本。', button('登记软件', 'button primary', () => openSoftware()))); wrap.append(card); $('content').replaceChildren(wrap); return; }
+  const panel = el('section', 'card release-publish'), form = el('form'), fields = el('div', 'release-fields');
+  const choices = select(softwareOptions(false), state.distributionSoftwareId || state.software[0].id); if (!choices.value) choices.value = state.software[0].id;
+  const softwareLabel = el('label', 'field', '软件'); softwareLabel.append(choices);
+  const versionLabel = el('label', 'field', '版本号'), version = el('input'); version.required = true; version.maxLength = 40; version.placeholder = '例如 1.0.0'; version.pattern = '[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(\\.[0-9]{1,9})?'; versionLabel.append(version);
+  const fileLabel = el('label', 'field', '安装包'), file = el('input'); file.type = 'file'; file.required = true; file.accept = '.exe,.msi,.msix,.msixbundle,.zip,.7z'; fileLabel.append(file);
+  fields.append(softwareLabel, versionLabel); const note = el('p', 'muted', '支持 EXE、MSI、MSIX、MSIXBundle、ZIP、7Z，单个最多 1 GiB。同一版本不能覆盖，更新时请使用新版本号。');
+  const error = el('p', 'form-error'); error.hidden = true; error.setAttribute('role', 'alert');
+  const publish = el('button', 'button primary', '上传并发布'); publish.type = 'submit'; const progress = el('p', 'muted'); progress.setAttribute('role', 'status');
+  form.append(fields, fileLabel, note, error, publish, progress); panel.append(el('h2', '', '发布新版本'), form); wrap.append(panel);
+  const history = el('section', 'card release-history'); wrap.append(history); $('content').replaceChildren(wrap);
+  let historyTicket = 0;
+  const load = async () => {
+    const request = ++historyTicket; state.distributionSoftwareId = choices.value; history.replaceChildren(loading());
+    try {
+      const data = await api(`/api/v1/distribution/software/${encodeURIComponent(choices.value)}/releases`);
+      if (request !== historyTicket || ticket !== state.renderTicket) return;
+      history.replaceChildren(el('h2', '', '已发布版本'));
+      if (!data.items.length) history.append(el('p', 'muted', '尚未发布版本，上传后会自动出现在应用市场。'));
+      for (const release of data.items) { const row = el('div', 'release-row'), copy = el('div'); copy.append(el('strong', '', `v${release.version}`), el('p', 'muted', `${release.fileName} · ${size(release.size)} · ${date(release.publishedUtc)}`)); const link = el('a', 'button secondary compact', '下载安装包'); link.href = release.downloadUrl; link.setAttribute('download', release.fileName); row.append(copy, link); history.append(row); }
+    } catch (failure) { if (request === historyTicket && ticket === state.renderTicket) history.replaceChildren(errorCard(failure, load)); }
+  };
+  choices.addEventListener('change', load);
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); error.hidden = true;
+    if (!file.files[0] || file.files[0].size === 0 || file.files[0].size > 1073741824) { error.textContent = '请选择非空安装包，最多 1 GiB。'; error.hidden = false; return; }
+    const data = new FormData(); data.append('version', version.value.trim()); data.append('package', file.files[0]); const id = choices.value;
+    choices.disabled = version.disabled = file.disabled = true;
+    progress.textContent = '正在上传和保存，请保持此页面打开…';
+    try { await busy(publish, () => api(`/api/v1/distribution/software/${encodeURIComponent(id)}/releases`, { method: 'POST', body: data }), '正在发布…'); version.value = ''; file.value = ''; progress.textContent = '发布成功，应用市场已更新。'; toast('安装包已发布。'); await load(); }
+    catch (failure) { progress.textContent = ''; error.textContent = failure.message; error.hidden = false; }
+    finally { choices.disabled = version.disabled = file.disabled = false; }
+  });
+  await load();
 }
 function renderAccount(ticket) {
   if (ticket !== state.renderTicket) return;

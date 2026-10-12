@@ -1,12 +1,15 @@
 ﻿[CmdletBinding()]
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.1.1')
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.2.0', [switch]$SideBySide)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Deployment.Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $dist = Join-Path $repository 'dist'
-$output = Get-SafeDirectory (Join-Path $dist 'ManagerCore-win-x64')
+$folderName = if ($SideBySide) { "ManagerCore-$Version-win-x64" } else { 'ManagerCore-win-x64' }
+$output = Get-SafeDirectory (Join-Path $dist $folderName)
 if (-not $output.StartsWith($repository.TrimEnd('\') + '\dist\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Publish output must stay inside this repository dist directory.' }
+$running = @(Get-CimInstance Win32_Process -Filter "Name='ManagerCore.Server.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.Equals((Join-Path $output 'ManagerCore.Server.exe'), [StringComparison]::OrdinalIgnoreCase) })
+if ($running.Count -gt 0) { throw 'The package is running. Stop it before replacing, or publish with -SideBySide.' }
 if (Test-Path -LiteralPath $output) {
     $null = Read-PackageManifest $output
     Remove-Item -LiteralPath $output -Recurse -Force

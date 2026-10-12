@@ -99,6 +99,7 @@ using (var scope = app.Services.CreateScope())
         Console.WriteLine(result.Succeeded ? "密码已重置，已有会话已失效。" : "密码不能为空，最多 128 字符。"); Environment.ExitCode = result.Succeeded ? 0 : 2; return;
     }
     var storage = scope.ServiceProvider.GetRequiredService<AttachmentStorage>(); storage.Initialize(); await storage.RecoverAsync(db);
+    await scope.ServiceProvider.GetRequiredService<PackageStorage>().RecoverAsync(db);
 }
 app.Use(async (http, next) =>
 {
