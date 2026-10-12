@@ -22,7 +22,7 @@
       <span class="eyebrow">发布者工作台</span><h2 id="authTitle">欢迎回来</h2><p id="authSubtitle" class="muted">登录账号，查看你的软件和用户反馈。</p>
       <form id="authForm">
         <label class="field">用户名<input id="authUsername" name="username" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" title="3–32 位英文字母、数字或下划线" placeholder="3–32 位字母、数字或下划线"></label>
-        <label class="field">密码<input id="authPassword" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128" placeholder="至少 8 位，包含字母与数字"></label>
+        <label class="field">密码<input id="authPassword" name="password" type="password" autocomplete="current-password" required minlength="1" maxlength="128" placeholder="输入密码"></label>
         <p id="authError" class="form-error" role="alert" hidden></p>
         <button id="authSubmit" class="button primary full-width" type="submit">登录管理中心 <span aria-hidden="true">→</span></button>
       </form>

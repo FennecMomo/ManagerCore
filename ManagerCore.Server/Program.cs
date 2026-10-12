@@ -52,13 +52,11 @@ builder.Services.AddOptions<KeyManagementOptions>().Configure<ServerOptions, ILo
 });
 builder.Services.AddIdentity<IdentityUser, IdentityRole>(options =>
 {
-    options.Password.RequiredLength = 8; options.Password.RequireDigit = true; options.Password.RequireLowercase = false; options.Password.RequireUppercase = false; options.Password.RequireNonAlphanumeric = false;
+    options.Password.RequiredLength = 1; options.Password.RequireDigit = false; options.Password.RequireLowercase = false; options.Password.RequireUppercase = false; options.Password.RequireNonAlphanumeric = false;
     options.Password.RequiredUniqueChars = 1;
-    options.Lockout.MaxFailedAccessAttempts = 5; options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
+    options.Lockout.AllowedForNewUsers = false;
     options.SignIn.RequireConfirmedAccount = false;
 }).AddEntityFrameworkStores<PlatformDbContext>().AddDefaultTokenProviders();
-// Require a letter as well as a digit, without forcing a particular case.
-builder.Services.AddTransient<IPasswordValidator<IdentityUser>, LetterPasswordValidator>();
 builder.Services.ConfigureApplicationCookie(options =>
 {
     options.Cookie.Name = "ManagerCore.Session"; options.Cookie.HttpOnly = true; options.Cookie.SameSite = SameSiteMode.Strict; options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
@@ -86,15 +84,19 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
     await db.Database.MigrateAsync();
     await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+    // Clear lockouts created by earlier releases when upgrading an existing database.
+    await db.Users.Where(user => user.LockoutEnabled || user.LockoutEnd != null || user.AccessFailedCount != 0)
+        .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.LockoutEnabled, false)
+            .SetProperty(user => user.LockoutEnd, (DateTimeOffset?)null).SetProperty(user => user.AccessFailedCount, 0));
     if (reset)
     {
         if (string.IsNullOrWhiteSpace(resetUsername)) { Console.Error.WriteLine("需要 --username USER。"); Environment.ExitCode = 2; return; }
         var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>(); var user = await users.FindByNameAsync(resetUsername);
         if (user is null) { Console.Error.WriteLine("账号不存在。"); Environment.ExitCode = 2; return; }
         Console.Write("新密码："); var password = ReadSecret(); Console.Write("确认密码："); var confirmation = ReadSecret();
-        if (password != confirmation || password.Length > 128) { Console.Error.WriteLine("密码不一致或过长。"); Environment.ExitCode = 2; return; }
+        if (password != confirmation || password.Length is < 1 or > 128) { Console.Error.WriteLine("密码不一致、为空或超过 128 字符。"); Environment.ExitCode = 2; return; }
         var result = await users.ResetPasswordAsync(user, await users.GeneratePasswordResetTokenAsync(user), password);
-        Console.WriteLine(result.Succeeded ? "密码已重置，已有会话已失效。" : "密码至少 8 位且包含字母和数字。"); Environment.ExitCode = result.Succeeded ? 0 : 2; return;
+        Console.WriteLine(result.Succeeded ? "密码已重置，已有会话已失效。" : "密码不能为空，最多 128 字符。"); Environment.ExitCode = result.Succeeded ? 0 : 2; return;
     }
     var storage = scope.ServiceProvider.GetRequiredService<AttachmentStorage>(); storage.Initialize(); await storage.RecoverAsync(db);
 }
@@ -127,7 +129,3 @@ static string ReadSecret()
     while (true) { var key = Console.ReadKey(true); if (key.Key == ConsoleKey.Enter) { Console.WriteLine(); return value.ToString(); } if (key.Key == ConsoleKey.Backspace) { if (value.Length > 0) value.Length--; } else if (!char.IsControl(key.KeyChar)) value.Append(key.KeyChar); }
 }
 public partial class Program { }
-public sealed class LetterPasswordValidator : IPasswordValidator<IdentityUser>
-{
-    public Task<IdentityResult> ValidateAsync(UserManager<IdentityUser> manager, IdentityUser user, string? password) => Task.FromResult(password is not null && password.Any(char.IsLetter) ? IdentityResult.Success : IdentityResult.Failed(new IdentityError { Code = "PasswordRequiresLetter", Description = "密码须包含字母。" }));
-}
