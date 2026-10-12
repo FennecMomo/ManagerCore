@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+dist/
+.vs/
+TestResults/
+.local/
+*.user
+*.db
+*.db-shm
+*.db-wal
+*.log
+**/node_modules/
+**/playwright-report/
+**/test-results/

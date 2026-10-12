@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="ManagerCore.Server/ManagerCore.Server.csproj" />
+  <Project Path="ManagerCore.Tests/ManagerCore.Tests.csproj" />
+</Solution>

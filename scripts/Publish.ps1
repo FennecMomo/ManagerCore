@@ -1,0 +1,39 @@
+﻿[CmdletBinding()]
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.1.0')
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Deployment.Common.ps1')
+$repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$dist = Join-Path $repository 'dist'
+$output = Get-SafeDirectory (Join-Path $dist 'ManagerCore-win-x64')
+if (-not $output.StartsWith($repository.TrimEnd('\') + '\dist\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Publish output must stay inside this repository dist directory.' }
+if (Test-Path -LiteralPath $output) {
+    $null = Read-PackageManifest $output
+    Remove-Item -LiteralPath $output -Recurse -Force
+}
+$null = New-Item -ItemType Directory -Path $output -Force
+try {
+    & dotnet publish (Join-Path $repository 'ManagerCore.Server\ManagerCore.Server.csproj') -c Release -r win-x64 --self-contained true '-p:PublishSingleFile=true' '-p:IncludeNativeLibrariesForSelfExtract=true' '-p:DebugType=None' "-p:Version=$Version" "-p:InformationalVersion=$Version" -o $output
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
+    foreach ($name in @('scripts', 'docs', 'README.md')) {
+        $source = Join-Path $repository $name
+        if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $output -Recurse -Force }
+    }
+    $exampleTarget = Join-Path $output 'examples\FeedbackClient'
+    $null = New-Item -ItemType Directory -Path $exampleTarget -Force
+    foreach ($name in @('FeedbackClient.csproj', 'Program.cs', 'README.md')) {
+        Copy-Item -LiteralPath (Join-Path $repository ('examples\FeedbackClient\' + $name)) -Destination $exampleTarget
+    }
+    $files = @(Get-ChildItem -LiteralPath $output -Recurse -File | ForEach-Object {
+        @{ path = $_.FullName.Substring($output.Length + 1).Replace('\', '/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+    })
+    @{ product = 'ManagerCore'; version = $Version; createdUtc = [DateTimeOffset]::UtcNow.ToString('O'); files = $files } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'ManagerCore.package.json') -Encoding UTF8
+    $null = Read-PackageManifest $output
+    $zip = Join-Path $dist ("ManagerCore-$Version-win-x64.zip")
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+    Compress-Archive -Path (Join-Path $output '*') -DestinationPath $zip -CompressionLevel Optimal
+    [pscustomobject]@{ status = 'PACKAGE_READY'; version = $Version; directory = $output; archive = $zip; sha256 = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() } | ConvertTo-Json
+} catch {
+    Write-Error ('Publish failed. Incomplete output remains at ' + $output + '. ' + $_.Exception.Message)
+    throw
+}

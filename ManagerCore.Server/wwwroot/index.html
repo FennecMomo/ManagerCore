@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>ManagerCore · 软件管理中心</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div id="boot" class="boot"><div class="brand-mark">M<span></span></div><p>正在连接管理中心…</p></div>
+  <main id="auth" class="auth-shell" hidden>
+    <section class="auth-story">
+      <a class="brand auth-brand" href="/"><div class="brand-mark">M<span></span></div><div>ManagerCore<small>SOFTWARE MANAGEMENT</small></div></a>
+      <div class="auth-copy"><span class="eyebrow">让每一款软件，持续变好</span><h1>你的软件。<br>一个管理中心。</h1><p>集中管理你发布的软件与用户反馈。<br>从第一条建议，到下一次版本更新。</p></div>
+      <div class="story-visual" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="visual-tile tile-main"><span>⌘</span><strong>ManagerCore</strong><small>连接软件与用户</small></div><div class="visual-tile tile-feedback"><span>↗</span><div><strong>用户反馈</strong><small>倾听每一个声音</small></div></div><div class="visual-tile tile-software"><span>▦</span><div><strong>软件管理</strong><small>井然有序，尽在掌握</small></div></div><div class="visual-dot dot-one"></div><div class="visual-dot dot-two"></div></div>
+      <p class="auth-footer">软件管理 · 反馈协作 · 版本分发</p>
+    </section>
+    <section class="auth-form-section"><div class="auth-form-wrap">
+      <div class="auth-mini-brand">ManagerCore</div>
+      <span class="eyebrow">发布者工作台</span><h2 id="authTitle">欢迎回来</h2><p id="authSubtitle" class="muted">登录账号，查看你的软件和用户反馈。</p>
+      <form id="authForm">
+        <label class="field">用户名<input id="authUsername" name="username" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" title="3–32 位英文字母、数字或下划线" placeholder="3–32 位字母、数字或下划线"></label>
+        <label class="field">密码<input id="authPassword" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128" placeholder="至少 8 位，包含字母与数字"></label>
+        <p id="authError" class="form-error" role="alert" hidden></p>
+        <button id="authSubmit" class="button primary full-width" type="submit">登录管理中心 <span aria-hidden="true">→</span></button>
+      </form>
+      <p class="auth-switch"><span id="authSwitchText">还没有账号？</span> <button id="authToggle" type="button" class="text-button">创建账号</button></p>
+      <div class="auth-note"><span aria-hidden="true">◇</span><p>每个账号拥有独立的软件空间。<br>登录后只会看到自己发布的软件与反馈。</p></div>
+    </div></section>
+  </main>
+  <div id="workspace" class="app-shell" hidden>
+    <button id="sidebarBackdrop" class="sidebar-backdrop" aria-label="关闭导航" hidden></button>
+    <aside id="sidebar" class="sidebar">
+      <a class="brand" href="#overview"><div class="brand-mark">M<span></span></div><div>ManagerCore<small>软件管理中心</small></div></a>
+      <div class="nav-label">工作空间</div>
+      <nav id="navigation" aria-label="主要导航">
+        <a href="#overview" data-view="overview"><span class="nav-icon" aria-hidden="true">◫</span>概览</a>
+        <a href="#software" data-view="software"><span class="nav-icon" aria-hidden="true">▦</span>我的软件<span id="softwareNavCount" class="nav-count">0</span></a>
+        <a href="#feedback" data-view="feedback"><span class="nav-icon" aria-hidden="true">▤</span>用户反馈<span id="feedbackNavCount" class="nav-count"></span></a>
+        <a href="#distribution" data-view="distribution"><span class="nav-icon" aria-hidden="true">↥</span>软件分发</a>
+      </nav>
+      <div class="sidebar-info"><div class="sidebar-info-icon" aria-hidden="true">✦</div><strong>每个建议，都是下一步</strong><p>为软件接入反馈 API，<br>让用户的声音触手可及。</p><a href="#software">查看我的软件 <span aria-hidden="true">→</span></a></div>
+      <div class="sidebar-bottom"><a href="#account" data-view="account" class="account-link"><span id="sidebarAvatar" class="avatar">M</span><span><strong id="sidebarUsername"></strong><small>发布者账号</small></span><span aria-hidden="true">↗</span></a></div>
+    </aside>
+    <div class="main-shell">
+      <header class="topbar"><div class="topbar-left"><button id="mobileMenu" class="icon-button menu-button" aria-label="打开导航" aria-expanded="false" aria-controls="sidebar">☰</button><span class="breadcrumb">工作空间 <span aria-hidden="true">/</span> <strong id="breadcrumbTitle">概览</strong></span></div><div class="topbar-right"><span class="live-indicator"><i></i>管理中心</span><a href="#account" class="user-chip"><span id="headerAvatar" class="avatar small">M</span><span id="headerUsername"></span></a></div></header>
+      <main id="content" class="content" tabindex="-1"></main>
+      <footer class="workspace-footer"><span>ManagerCore</span><span>连接软件、用户与每一次改进。</span></footer>
+    </div>
+  </div>
+  <dialog id="softwareDialog" class="modal"><form id="softwareForm" class="modal-inner"><div class="modal-heading"><div><span class="eyebrow">我的软件</span><h2 id="softwareDialogTitle">登记软件</h2></div><button type="button" class="icon-button dialog-close" data-close="softwareDialog" aria-label="关闭">×</button></div><p class="muted">为软件创建独立的反馈空间。</p><label class="field">软件名称<input id="softwareName" required maxlength="100" placeholder="例如：ResourceManager"></label><label class="field">软件简介<textarea id="softwareDescription" maxlength="2000" rows="4" placeholder="简单介绍这款软件的用途"></textarea></label><label class="toggle-row"><span><strong>接收用户反馈</strong><small>关闭后，公共 API 将停止接收此软件的新反馈。</small></span><input id="softwareAccepts" type="checkbox" checked></label><p id="softwareError" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="button" class="button secondary" data-close="softwareDialog">取消</button><button id="softwareSave" type="submit" class="button primary">登记软件</button></div></form></dialog>
+  <dialog id="softwareDetailsDialog" class="modal wide"><div id="softwareDetails" class="modal-inner"></div></dialog>
+  <dialog id="rejectDialog" class="modal"><form id="rejectForm" class="modal-inner"><div class="modal-heading"><div><span class="eyebrow">处理反馈</span><h2>说明拒绝原因</h2></div><button type="button" class="icon-button dialog-close" data-close="rejectDialog" aria-label="关闭">×</button></div><p class="muted">简要说明无法接受或暂不计划处理这条反馈的原因。</p><label class="field">拒绝原因<textarea id="rejectReason" rows="5" required maxlength="1000" placeholder="请填写明确的原因，最多 1000 字"></textarea></label><p id="rejectError" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="button" class="button secondary" data-close="rejectDialog">取消</button><button id="rejectSave" type="submit" class="button danger">拒绝反馈</button></div></form></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
