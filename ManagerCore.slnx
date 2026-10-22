@@ -1,4 +1,6 @@
 <Solution>
   <Project Path="ManagerCore.Server/ManagerCore.Server.csproj" />
   <Project Path="ManagerCore.Tests/ManagerCore.Tests.csproj" />
+  <Project Path="ManagerCore.Updates/ManagerCore.Updates.csproj" />
+  <Project Path="examples/UpdateClient/UpdateClient.csproj" />
 </Solution>

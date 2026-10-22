@@ -44,6 +44,7 @@ public static class AgentPublishingModule
             context.HttpContext.User = principal;
             return await next(context);
         });
+        DeltaApi.MapManagement(agent);
         agent.MapGet("/software", async (HttpContext http, PlatformDbContext db) => Results.Ok(new { items = await db.Software.AsNoTracking().Where(x => x.OwnerId == http.User.OwnerId()).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name, x.Description, x.SoftwareKey, x.IsListed }).ToArrayAsync() }));
         // Keep JSON binding inside the handler so the Bearer filter runs before any body is read.
         agent.MapPost("/software", async (HttpContext http, PlatformDbContext db, FeedbackWriteGate gate, CancellationToken token) =>

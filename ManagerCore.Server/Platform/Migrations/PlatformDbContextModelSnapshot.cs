@@ -52,6 +52,65 @@ namespace ManagerCore.Server.Platform.Migrations
                     b.ToTable("DeveloperProfiles");
                 });
 
+            modelBuilder.Entity("ManagerCore.Server.Distribution.SoftwareDelta", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Algorithm")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("CompletedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("FromReleaseId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("SoftwareId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("StartedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ToReleaseId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SoftwareId");
+
+                    b.HasIndex("ToReleaseId");
+
+                    b.HasIndex("FromReleaseId", "ToReleaseId")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "CreatedUtc");
+
+                    b.ToTable("Deltas");
+                });
+
             modelBuilder.Entity("ManagerCore.Server.Distribution.SoftwareRelease", b =>
                 {
                     b.Property<Guid>("Id")
@@ -443,6 +502,33 @@ namespace ManagerCore.Server.Platform.Migrations
                         .HasForeignKey("ManagerCore.Server.Accounts.DeveloperProfile", "OwnerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("ManagerCore.Server.Distribution.SoftwareDelta", b =>
+                {
+                    b.HasOne("ManagerCore.Server.Distribution.SoftwareRelease", "FromRelease")
+                        .WithMany()
+                        .HasForeignKey("FromReleaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ManagerCore.Server.Software.SoftwareRecord", "Software")
+                        .WithMany()
+                        .HasForeignKey("SoftwareId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ManagerCore.Server.Distribution.SoftwareRelease", "ToRelease")
+                        .WithMany()
+                        .HasForeignKey("ToReleaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("FromRelease");
+
+                    b.Navigation("Software");
+
+                    b.Navigation("ToRelease");
                 });
 
             modelBuilder.Entity("ManagerCore.Server.Distribution.SoftwareRelease", b =>

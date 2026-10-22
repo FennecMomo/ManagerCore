@@ -7,7 +7,7 @@ using Microsoft.Net.Http.Headers;
 
 namespace ManagerCore.Server.Distribution;
 
-public sealed class PackageStorage(ServerOptions options, ILogger<PackageStorage> logger)
+public sealed class PackageStorage(ServerOptions options, ILogger<PackageStorage> logger, DeltaJobs deltaJobs)
 {
     public const long MaxPackageBytes = 1024L * 1024 * 1024;
     public const long MaxRequestBytes = MaxPackageBytes + 64 * 1024;
@@ -73,6 +73,7 @@ public sealed class PackageStorage(ServerOptions options, ILogger<PackageStorage
             try { await db.SaveChangesAsync(token); }
             catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 19 }) { return Api.Error(409, "该版本已发布，请刷新列表。"); }
             committed = true;
+            await deltaJobs.ScheduleForReleaseAsync(release, db);
             return Results.Created($"/api/v1/distribution/releases/{release.Id}/download", new { release.Id, release.Version, release.Size, release.Sha256 });
         }
         finally { Cleanup(temporary); if (!committed) Cleanup(PathFor(release.Id)); }

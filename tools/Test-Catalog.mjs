@@ -49,7 +49,7 @@ async function until(predicate, description) {
 async function flush() {
   for (let attempt = 0; attempt < 6; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
 }
-async function fixture({ hash = '', authenticated = false, clipboard = 'success', marketItems = [publicItem], releases = [], user = defaultUser } = {}) {
+async function fixture({ hash = '', authenticated = false, clipboard = 'success', marketItems = [publicItem], releases = [], deltas = [], user = defaultUser } = {}) {
   const window = new Window({
     url: `http://managercore.test/${hash}`,
     settings: {
@@ -61,7 +61,7 @@ async function fixture({ hash = '', authenticated = false, clipboard = 'success'
     }
   });
   const calls = [], copies = [], fallbackCopies = [], objectUrls = [], revokedUrls = [];
-  const control = { authenticated, meOverride: null, promptOverride: null, profileOverride: null, avatarOverride: null, avatarRevision: 0, fallbackCopyResult: false, marketItems: structuredClone(marketItems), releases: [...releases], user: structuredClone(user) };
+  const control = { authenticated, meOverride: null, promptOverride: null, profileOverride: null, avatarOverride: null, avatarRevision: 0, fallbackCopyResult: false, marketItems: structuredClone(marketItems), releases: [...releases], deltas: structuredClone(deltas), user: structuredClone(user) };
   const updatePublisher = () => { control.marketItems = control.marketItems.map(item => item.publisherId === control.user.id ? { ...item, publisher: control.user.displayName, publisherAvatarUrl: control.user.avatarUrl } : item); };
   Object.defineProperty(window.URL, 'createObjectURL', { configurable: true, value: file => { const url = `blob:http://managercore.test/avatar-${objectUrls.length + 1}`; objectUrls.push({ url, file }); return url; } });
   Object.defineProperty(window.URL, 'revokeObjectURL', { configurable: true, value: url => { revokedUrls.push(url); } });
@@ -118,6 +118,12 @@ async function fixture({ hash = '', authenticated = false, clipboard = 'success'
       assert.equal(method, 'POST'); assert.ok(options.body instanceof window.FormData);
       const release = { kind: 'package', version: options.body.get('version'), fileName: options.body.get('package').name, size: options.body.get('package').size, downloadUrl: '/api/v1/distribution/downloads/uploaded-package', publishedUtc: new Date().toISOString() };
       control.releases.unshift(release); control.marketItems = [{ ...publicItem, release }]; return json(release);
+    }
+    if (path === '/api/v1/distribution/software/test-software/deltas') {
+      if (method === 'GET') return json({ items: control.deltas });
+      assert.equal(method, 'POST'); const input = JSON.parse(options.body);
+      const delta = control.deltas.find(item => item.fromVersion === input.fromVersion && item.toVersion === input.toVersion);
+      assert.ok(delta); delta.status = 'pending'; delta.reason = null; return json(delta, 202);
     }
     if (path === '/api/v1/distribution/software/test-software/links') {
       assert.equal(method, 'POST'); assert.equal(options.headers['Content-Type'], 'application/json');
@@ -584,6 +590,24 @@ test('切换头像选择和离开账号页会释放本地预览URL', async () =>
     chooseAvatar(f, 'second.webp', 'second-mock', 'image/webp'); const second = f.objectUrls[1].url;
     assert.ok(f.revokedUrls.includes(first)); assert.equal(f.revokedUrls.includes(second), false);
     clickHash(f, '#catalog'); await waitCatalog(f); assert.ok(f.revokedUrls.includes(second)); assert.equal(f.count('/api/v1/account/avatar'), 0);
+  } finally { await f.close(); }
+});
+
+test('增量分发区分生成中、可用和完整包回退，刷新后展示新状态', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true, deltas: [{ fromVersion: '1.0.0', toVersion: '1.1.0', status: 'building' }] });
+  try {
+    await until(() => f.get('releaseDeltas')?.textContent.includes('正在生成'), 'delta building');
+    assert.equal(f.get('releaseDeltas').querySelector('a').getAttribute('href'), '/api/v1/browser/sdks/managercore-updates/download');
+    assert.doesNotMatch(f.get('releaseDeltas').textContent, /节省/);
+    f.control.deltas[0] = { ...f.control.deltas[0], status: 'ready', patchSize: 100, toSize: 1000, patchUrl: '/api/v1/distribution/deltas/patch/download' };
+    f.get('refreshDeltas').click(); await until(() => f.get('releaseDeltas')?.textContent.includes('节省 90%'), 'delta ready');
+    assert.ok([...f.get('releaseDeltas').querySelectorAll('a')].some(node => node.href.endsWith('/deltas/patch/download')));
+    f.control.deltas[0] = { ...f.control.deltas[0], status: 'failed', reason: '<b>原始文件校验失败</b>' };
+    f.get('refreshDeltas').click(); await until(() => f.get('releaseDeltas')?.textContent.includes('生成失败，使用完整包'), 'delta failed');
+    assert.equal(f.get('releaseDeltas').querySelector('b'), null);
+    const retry = [...f.get('releaseDeltas').querySelectorAll('button')].find(node => node.textContent === '重新生成'); retry.click();
+    await until(() => f.get('releaseDeltas')?.textContent.includes('等待生成'), 'delta retry queued');
+    assert.equal(f.calls.filter(call => call.method === 'POST' && call.path.endsWith('/deltas')).length, 1);
   } finally { await f.close(); }
 });
 

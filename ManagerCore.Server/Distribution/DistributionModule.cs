@@ -9,10 +9,13 @@ namespace ManagerCore.Server.Distribution;
 public static class DistributionModule
 {
     public const bool Enabled = true;
-    public static IServiceCollection AddDistributionModule(this IServiceCollection services) => services.AddSingleton<PackageStorage>();
+    public static IServiceCollection AddDistributionModule(this IServiceCollection services) => services
+        .AddSingleton<DeltaStorage>().AddSingleton<DeltaJobs>().AddSingleton<PackageStorage>().AddHostedService<DeltaWorker>();
     public static void MapDistributionModule(this WebApplication app)
     {
         var group = app.MapGroup("/api/v1/distribution").RequireAuthorization();
+        DeltaApi.MapManagement(group);
+        DeltaApi.MapPublic(group);
         group.MapGet("/market", async (PlatformDbContext db) =>
         {
             var software = await db.Software.AsNoTracking().Where(x => x.IsListed).OrderBy(x => x.Name).ToArrayAsync();

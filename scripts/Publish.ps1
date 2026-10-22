@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.7.1', [switch]$SideBySide)
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.8.0', [switch]$SideBySide)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Deployment.Common.ps1')
@@ -20,23 +20,38 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
     foreach ($name in @('scripts', 'docs', 'skills', 'README.md')) {
         $source = Join-Path $repository $name
-        if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $output -Recurse -Force }
+        if (-not (Test-Path -LiteralPath $source)) { continue }
+        if (Test-Path -LiteralPath $source -PathType Leaf) { Copy-Item -LiteralPath $source -Destination $output; continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $source -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](__pycache__|node_modules|bin|obj)[\\/]' -and $_.Extension -ne '.pyc' -and $_.Name -ne 'connection.json' })) {
+            $destination = Join-Path (Join-Path $output $name) $file.FullName.Substring($source.Length + 1)
+            $null = New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force
+            Copy-Item -LiteralPath $file.FullName -Destination $destination
+        }
     }
     $exampleTarget = Join-Path $output 'examples\FeedbackClient'
     $null = New-Item -ItemType Directory -Path $exampleTarget -Force
     foreach ($name in @('FeedbackClient.csproj', 'Program.cs', 'README.md')) {
         Copy-Item -LiteralPath (Join-Path $repository ('examples\FeedbackClient\' + $name)) -Destination $exampleTarget
     }
+    # Copy only SDK sources and its pinned tool; never include build outputs or local caches.
+    foreach ($folder in @('ManagerCore.Updates', 'examples\UpdateClient')) {
+        $sourceRoot = Join-Path $repository $folder
+        foreach ($file in @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -File | Where-Object { $_.FullName.Substring($sourceRoot.Length + 1) -notmatch '^(bin|obj)[\\/]' })) {
+            $destination = Join-Path (Join-Path $output $folder) $file.FullName.Substring($sourceRoot.Length + 1)
+            $null = New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force
+            Copy-Item -LiteralPath $file.FullName -Destination $destination
+        }
+    }
     $files = @(Get-ChildItem -LiteralPath $output -Recurse -File | ForEach-Object {
-        @{ path = $_.FullName.Substring($output.Length + 1).Replace('\', '/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+        @{ path = $_.FullName.Substring($output.Length + 1).Replace('\', '/'); size = $_.Length; sha256 = Get-PackageFileHash $_.FullName }
     })
     @{ product = 'ManagerCore'; version = $Version; createdUtc = [DateTimeOffset]::UtcNow.ToString('O'); files = $files } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'ManagerCore.package.json') -Encoding UTF8
     $null = Read-PackageManifest $output
     $zip = Join-Path $dist ("ManagerCore-$Version-win-x64.zip")
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
-    Compress-Archive -Path (Join-Path $output '*') -DestinationPath $zip -CompressionLevel Optimal
-    [pscustomobject]@{ status = 'PACKAGE_READY'; version = $Version; directory = $output; archive = $zip; sha256 = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() } | ConvertTo-Json
+    Invoke-PackageSharingRetry { Compress-Archive -Path (Join-Path $output '*') -DestinationPath $zip -CompressionLevel Optimal -Force }
+    [pscustomobject]@{ status = 'PACKAGE_READY'; version = $Version; directory = $output; archive = $zip; sha256 = Get-PackageFileHash $zip } | ConvertTo-Json
 } catch {
-    Write-Error ('Publish failed. Incomplete output remains at ' + $output + '. ' + $_.Exception.Message)
+    Write-Warning ('Publish failed. Incomplete output remains at ' + $output + '. ' + $_.Exception.Message)
     throw
 }

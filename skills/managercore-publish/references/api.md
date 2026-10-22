@@ -21,6 +21,9 @@ python scripts/publish.py check-update --server http://root.internal
 python scripts/publish.py create --software-key com.example.myapp --name "My App" --description "软件简介"
 python scripts/publish.py list --software-id SOFTWARE_UUID
 python scripts/publish.py publish --software-id SOFTWARE_UUID --version 1.2.0 --package /absolute/path/MyApp.zip --verify-download
+python scripts/publish.py publish --software-id SOFTWARE_UUID --version 1.2.0 --package /absolute/path/MyApp.zip --delta-from 1.1.0
+python scripts/publish.py deltas SOFTWARE_UUID
+python scripts/publish.py build-delta SOFTWARE_UUID --from-version 1.1.0 --to-version 1.2.0
 python scripts/publish.py link --software-id SOFTWARE_UUID --version 1.2.0 --url http://intranet:8080
 python scripts/publish.py --connection /other/connection.json list
 ```
@@ -57,7 +60,11 @@ helper返回 `localVersion,remoteVersion,status,needsUpdate,downloadUrl,reasons`
 | `GET /api/v1/agent/publish/software/{id}/releases` | `{items:[release]}`，仅所属发布者 |
 | `POST /api/v1/agent/publish/software/{id}/releases` | multipart第一项 `version` 文本，第二项 `package` 文件；201返回 `id,version,size,sha256` |
 | `POST /api/v1/agent/publish/software/{id}/links` | JSON `{version,url}`；201返回 `kind=link` 的release |
+| `GET /api/v1/agent/publish/software/{id}/deltas` | `{items:[delta]}`，查询当前发布者软件的差分生成状态 |
+| `POST /api/v1/agent/publish/software/{id}/deltas` | JSON `{fromVersion,toVersion}`；202排队，200已有ready；失败后可用相同版本对显式重试 |
 | `GET /api/v1/distribution/releases/{id}/download` | 已上架文件匿名下载；访问地址版本跳转到其URL |
+| `GET /api/v1/distribution/software/{id}/updates?currentVersion=VERSION&baseSha256=HASH` | 匿名客户端更新资料，完整包与精确匹配的可选差分 |
+| `GET /api/v1/browser/sdks/managercore-updates/download` | 匿名下载更新SDK源码和接入示例 |
 
 release共有 `id,version,kind,url,downloadUrl,publishedUtc`。`kind=package` 还包含 `fileName,size,sha256`，url/downloadUrl为本站文件下载地址（兼容旧响应url为空）；`kind=link` 的url/downloadUrl为外部或内网访问地址，不使用size/hash做下载核验。
 
@@ -74,3 +81,51 @@ release共有 `id,version,kind,url,downloadUrl,publishedUtc`。`kind=package` �
 访问地址发布前按规范化版本和URL查历史，同版本同URL直接成功，异类型或异URL冲突。发布后核对历史ID、类型、版本和URL，不下载目标页面，不计算大小/哈希。
 
 POST超时、连接中断、409或5xx后，最多查询历史3次恢复，不自动重复POST；未确认就报告未确认，保留原版本和内容再查询。常见状态为400输入无效、401连接无效、404不可访问、409版本冲突、413包过大、507存储不可用。
+
+## 服务端差分生成
+
+发布者始终上传完整目标安装包，服务端保留完整包并默认在后台为最近较低版本、同包装的旧包生成差分。Agent不在本机生成或上传差分，也不需要自行安装 xdelta。手动排队的版本对必须属于同一软件且均为包版本，旧版本须低于目标版本。
+
+`delta` 记录包含 `id,softwareId,fromReleaseId,toReleaseId,fromVersion,toVersion,algorithm,fromSha256,toSha256,toSize,patchSize,patchSha256,patchUrl,status,reason`。状态为 `pending/building/ready/skipped/failed`；只有 `ready` 可供客户端应用，`skipped` 和 `failed` 要保留原因。算法为 `xdelta3-3.2.1-lzma`，补丁必须小于目标完整包60%。版本与内容未改变时复用已完成的生成结果。
+
+`publish` 保留原有 `outcome,softwareId,release,downloadVerified`，另外返回 `delta` 摘要。默认只查询一次目标包相关记录；`--delta-from` 会在完整包确认后排队指定版本对，目标包 `already_published` 时同样执行。摘要的 `status` 通常为生成状态，另有 `not_available`（尚无记录）、`unsupported`（旧服务404）或 `query_failed`（无法确认差分）。这些状态不抹掉已确认的完整包发布结果，也不意味着差分成功。
+
+`deltas SOFTWARE_ID` 返回状态列表；`build-delta SOFTWARE_ID --from-version OLD --to-version NEW` 用于补做或重试已发布包之间的差分。排队超时或5xx/409后只查询一次版本对恢复，不重复POST，也不等待分钟级后台生成。收到 `pending/building` 就报告仍在生成，稍后由用户或Agent再次查询。排队POST返回404后会查询一次差分列表；列表存在时报告软件或版本对未找到，独立命令退出失败，完整包已确认的 `publish` 返回 `delta.query_failed`。仅差分查询也返回404时才报告 `unsupported`。
+
+## 客户端接入
+
+首次为有源码的应用接入 ManagerCore 更新时，按本次授权完成实际客户端的检查、下载、应用更新和完整包回退，优先使用匹配的增量，不以完整包上传成功代替接入。只要求发布现成包或访问地址时按请求发布，不额外修改源码或其他系统。实际接入时，用 `connection.json` 的 server 拼接 `/api/v1/browser/sdks/managercore-updates/download`，匿名下载并阅读SDK源码与示例；SDK项目为 `ManagerCore.Updates`，示例为 `examples/UpdateClient`。按应用技术栈引用源码或适配同一协议，使用SDK自带的指定差分工具，不假定用户电脑上任意旧版 xdelta 可兼容。下载SDK与客户端更新均不携带发布者token。
+
+提供的C#项目目标为 `.NET 10`，命名空间为 `ManagerCore.Updates`，核心入口如下。`basePackagePath` 指向实际原始旧包，缺少时传null；`cacheDirectory` 使用应用自己的缓存目录。
+
+```csharp
+using ManagerCore.Updates;
+
+using var http = new HttpClient();
+var client = new UpdateClient(http);
+var check = await client.CheckAsync(serverUri, softwareId, currentVersion,
+    basePackagePath, cancellationToken);
+if (!check.UpdateAvailable) return;
+if (check.Latest?.Kind == "link")
+{
+    // 按宿主交互展示访问地址，不进入文件安装流程。
+    return;
+}
+var prepared = await client.DownloadPreferredAsync(check, basePackagePath,
+    cacheDirectory, cancellationToken);
+// prepared.Path 已完成大小与哈希验证；由宿主执行退出、安装/替换和恢复。
+// prepared.Method 为 delta/full/cache；FallbackReason 说明全包回退原因。
+```
+
+`examples/UpdateClient` 支持 `--server URL --software-id GUID --current-version X.Y.Z --base-file PATH [--cache-dir DIR]`，用于验证协议和准备缓存包。它不自动安装或替换正在运行的应用。其他运行时项目按同一协议适配，不为使用示例而强行改动项目的其他依赖。
+
+客户端查询结果为 `{schema:1,softwareId,currentVersion,updateAvailable,latest,fullPackage,delta}`。`latest` 为最新ReleaseView；仅存在高于当前版本的安装包更新时，`fullPackage` 提供完整目标包，`delta` 仅在实际基包哈希、当前版本和已就绪记录精确匹配时提供。没有更高版本时 `fullPackage/delta` 均为null；最新发布为链接时这两者同样为null，转为访问链接，不能当安装包解析。
+
+接入实际应用时保留以下行为：
+
+- 从实际原始基包计算SHA-256传入 `baseSha256`，不以版本号或缓存记录代替当前文件哈希。EXE基准可为旧程序本体；ZIP、MSI等须保留原始旧发行文件，已解压目录或重打包内容不是同一个基包。缺少有效基包时仍可检查并下载完整包。
+- 检查目标版本，优先选精确匹配的 `ready` 差分，核对算法、补丁大小/哈希、基包哈希和目标大小/哈希。将差分还原到临时文件，验证成功后才交给安装/替换流程；任何差分下载、工具或还原校验失败都改用完整包。完整包同样验证大小与SHA-256；用户取消不触发额外完整包下载。
+- 按应用类型实现安装退出策略：停止占用文件的进程或让应用正常退出，再由独立安装器/更新进程切换成品。保留旧文件或可恢复安装包，失败时恢复；不要把示例下载完成当作用户应用已完成更新，也不要覆盖用户数据目录。
+- 将成功取得的原始新包保存为后续更新的基包缓存，按软件身份、版本和内容哈希区分。复用现有更新UI与启动流程，显示检查/下载/应用进度，以及是否回退完整包的原因。
+
+实际接入任务中，用实际应用验证检查、差分路径、基包不匹配时全包、损坏补丁回退、取消、重启后版本与文件一致。没有安装环境或运行权限时，交付本次授权范围内的接入代码与可复验步骤，并明确剩余验收边界；只要求发布现成包或访问地址的任务则以发布结果为准。

@@ -3,6 +3,27 @@ $ErrorActionPreference = 'Stop'
 $script:ManagerCoreServiceName = 'ManagerCore'
 $script:ManagerCoreProgramDirectory = Join-Path $env:ProgramFiles 'ManagerCore'
 
+function Invoke-PackageSharingRetry([scriptblock]$Operation) {
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        try { return & $Operation }
+        catch {
+            $exception = $_.Exception
+            $sharing = $false
+            while ($exception) {
+                if (($exception.HResult -band 0xffff) -in @(32, 33)) { $sharing = $true; break }
+                $exception = $exception.InnerException
+            }
+            if (-not $sharing -or $attempt -eq 19) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+
+function Get-PackageFileHash([string]$Path) {
+    # Newly published executables can be briefly held by Windows file scanners.
+    return Invoke-PackageSharingRetry { (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() }
+}
+
 function Assert-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -59,7 +80,7 @@ function Read-PackageManifest([string]$Directory) {
         if (-not $path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -or $seen.ContainsKey($relative)) { throw 'Package file escapes the directory or is duplicated.' }
         $seen[$relative] = $true
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Package file is missing: $relative" }
-        if ((Get-Item -LiteralPath $path).Length -ne [long]$file.size -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $file.sha256) { throw "Package checksum failed: $relative" }
+        if ((Get-Item -LiteralPath $path).Length -ne [long]$file.size -or (Get-PackageFileHash $path) -ne $file.sha256) { throw "Package checksum failed: $relative" }
     }
     if (-not $seen.ContainsKey('ManagerCore.Server.exe')) { throw 'Package does not contain ManagerCore.Server.exe.' }
     foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -Force -File) {

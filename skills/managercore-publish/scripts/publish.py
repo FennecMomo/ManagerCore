@@ -25,6 +25,8 @@ EXTENSIONS = {".exe", ".msi", ".msix", ".msixbundle", ".zip", ".7z"}
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 SKILL_FILES = ("SKILL.md", "scripts/publish.py", "references/api.md")
 DEFAULT_CONNECTION = SKILL_ROOT / "connection.json"
+DELTA_ALGORITHM = "xdelta3-3.2.1-lzma"
+DELTA_STATUSES = {"pending", "building", "ready", "skipped", "failed"}
 
 
 class PublishError(Exception):
@@ -352,6 +354,96 @@ def history(session, software):
     return [release_view(session, item) for item in items(session.json_request("GET", f"{BASE}/{software}/releases"))]
 
 
+def delta_view(session, item):
+    status = item.get("status")
+    if status not in DELTA_STATUSES:
+        raise PublishError("Server delta status is invalid.")
+    result = {key: identifier(item.get(key)) for key in ("id", "softwareId", "fromReleaseId", "toReleaseId")}
+    result.update(fromVersion=canonical_version(item.get("fromVersion")), toVersion=canonical_version(item.get("toVersion")),
+                  status=status, algorithm=item.get("algorithm"), reason=item.get("reason"))
+    if tuple(map(int, result["fromVersion"].split("."))) >= tuple(map(int, result["toVersion"].split("."))):
+        raise PublishError("Server delta versions are not ordered.")
+    for key in ("fromSha256", "toSha256"):
+        value = item.get(key)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+            raise PublishError("Server delta base/target SHA-256 is invalid.")
+        result[key] = value.lower()
+    to_size = item.get("toSize")
+    if type(to_size) is not int or not 0 < to_size <= MAX_PACKAGE:
+        raise PublishError("Server delta target size is invalid.")
+    result.update(toSize=to_size, patchSize=item.get("patchSize"), patchSha256=item.get("patchSha256"), patchUrl=None)
+    if status == "ready":
+        patch_size, patch_hash, patch_url = item.get("patchSize"), item.get("patchSha256"), item.get("patchUrl")
+        if result["algorithm"] != DELTA_ALGORITHM or type(patch_size) is not int or patch_size <= 0 or patch_size * 5 >= to_size * 3 or not isinstance(patch_hash, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", patch_hash) or not isinstance(patch_url, str) or not patch_url:
+            raise PublishError("Ready delta algorithm, size, SHA-256 or download URL is invalid.")
+        result.update(patchSize=patch_size, patchSha256=patch_hash.lower(), patchUrl=session.url(patch_url))
+    return result
+
+
+def delta_history(session, software):
+    result = [delta_view(session, item) for item in items(session.json_request("GET", f"{BASE}/{software}/deltas"))]
+    if any(item["softwareId"] != software for item in result):
+        raise PublishError("Server delta history belongs to a different software.")
+    return result
+
+
+def unsupported_deltas(software):
+    return {"softwareId": software, "status": "unsupported", "items": [], "reason": "This server does not support delta generation; the complete package remains available."}
+
+
+def queue_delta(session, software, from_version, to_version):
+    if tuple(map(int, from_version.split("."))) >= tuple(map(int, to_version.split("."))):
+        raise PublishError("Delta base version must be older than its target version.")
+    recovered = False
+    try:
+        delta = delta_view(session, session.json_request("POST", f"{BASE}/{software}/deltas", {"fromVersion": from_version, "toVersion": to_version}))
+    except (TransportError, ApiError) as error:
+        if isinstance(error, ApiError):
+            if error.status == 404:
+                try:
+                    delta_history(session, software)
+                except ApiError as lookup_error:
+                    if lookup_error.status == 404:
+                        return unsupported_deltas(software)
+                    raise
+                raise PublishError("Delta software/version pair was not found or is inaccessible; no delta queue result was confirmed.") from None
+            if error.status < 500 and error.status != 409:
+                raise
+        # A queue request is not a generation result. Query once; do not repeat POST or wait for the worker.
+        matches = [item for item in delta_history(session, software) if item["fromVersion"] == from_version and item["toVersion"] == to_version]
+        if len(matches) != 1:
+            raise PublishError("Delta queue request could not be confirmed. No POST was repeated; query deltas before retrying.") from None
+        delta, recovered = matches[0], True
+    if delta["softwareId"] != software or delta["fromVersion"] != from_version or delta["toVersion"] != to_version:
+        raise PublishError("Delta response does not match the requested software/version pair.")
+    return {"softwareId": software, "status": delta["status"], "items": [delta], "requestRecovered": recovered}
+
+
+def publish_delta_status(session, software, release, from_version=None):
+    try:
+        if from_version:
+            result = queue_delta(session, software, from_version, release["version"])
+            candidates = result["items"]
+        else:
+            candidates = [item for item in delta_history(session, software) if item["toReleaseId"] == release["id"]]
+            result = {"softwareId": software, "status": "not_available", "items": candidates,
+                      "reason": "No delta for this target is confirmed yet; the complete package is published."}
+        for delta in candidates:
+            if delta["toReleaseId"] != release["id"] or delta["toVersion"] != release["version"] or delta["toSha256"] != release["sha256"] or delta["toSize"] != release["size"]:
+                raise PublishError("Delta target does not match the confirmed complete package.")
+        if candidates:
+            rank = {"ready": 0, "building": 1, "pending": 2, "failed": 3, "skipped": 4}
+            selected = min(candidates, key=lambda item: rank[item["status"]])
+            result.update(status=selected["status"], reason=selected.get("reason"))
+        return result
+    except ApiError as error:
+        if error.status == 404:
+            return unsupported_deltas(software)
+        return {"softwareId": software, "status": "query_failed", "items": [], "reason": str(error)}
+    except PublishError as error:
+        return {"softwareId": software, "status": "query_failed", "items": [], "reason": str(error)}
+
+
 def match_version(releases, version, expected):
     matches = [item for item in releases if item["version"] == version]
     if len(matches) > 1:
@@ -407,6 +499,16 @@ def publish_link(session, args, software, version):
 
 
 def run(session, args):
+    if args.command == "deltas":
+        software = identifier(args.software_id)
+        try:
+            return {"softwareId": software, "items": delta_history(session, software)}
+        except ApiError as error:
+            if error.status == 404:
+                return unsupported_deltas(software)
+            raise
+    if args.command == "build-delta":
+        return queue_delta(session, identifier(args.software_id), canonical_version(args.from_version), canonical_version(args.to_version))
     if args.command == "list":
         if args.software_id:
             return {"items": history(session, identifier(args.software_id))}
@@ -445,6 +547,9 @@ def run(session, args):
     version = canonical_version(args.version)
     if args.command == "link":
         return publish_link(session, args, software, version)
+    delta_from = canonical_version(args.delta_from) if args.delta_from else None
+    if delta_from and tuple(map(int, delta_from.split("."))) >= tuple(map(int, version.split("."))):
+        raise PublishError("Delta base version must be older than its target version.")
     path = Path(args.package).expanduser().resolve(strict=True)
     if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
         raise PublishError("Package must be an existing EXE/MSI/MSIX/MSIXBundle/ZIP/7Z file.")
@@ -480,7 +585,8 @@ def run(session, args):
                 raise PublishError("Release history ID differs from the upload receipt; publication was not accepted by this helper.")
     if args.verify_download:
         session.verify_download(release)
-    return {"outcome": outcome, "softwareId": software, "release": release, "downloadVerified": args.verify_download}
+    return {"outcome": outcome, "softwareId": software, "release": release, "downloadVerified": args.verify_download,
+            "delta": publish_delta_status(session, software, release, delta_from)}
 
 
 def main():
@@ -500,6 +606,13 @@ def main():
     publish.add_argument("--version", required=True)
     publish.add_argument("--package", required=True)
     publish.add_argument("--verify-download", action="store_true")
+    publish.add_argument("--delta-from", help="Explicitly queue a base-version to target delta after the complete package is confirmed")
+    deltas = commands.add_parser("deltas", help="Query delta generation states without waiting for background work")
+    deltas.add_argument("software_id")
+    build_delta = commands.add_parser("build-delta", help="Queue or retry a delta between two already published package versions")
+    build_delta.add_argument("software_id")
+    build_delta.add_argument("--from-version", required=True)
+    build_delta.add_argument("--to-version", required=True)
     link = commands.add_parser("link", help="Publish an HTTP(S) application address")
     link.add_argument("--software-id", required=True)
     link.add_argument("--version", required=True)

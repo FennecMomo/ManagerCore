@@ -16,6 +16,20 @@ Skill有自己的版本，唯一版本源为 `SKILL.md` frontmatter的 `metadata
 
 也可以发布应用访问地址，例如 `http://intranet:8080`。文件与访问地址都登记到应用的版本历史，目录中的访问地址直接打开站点；链接版本无需上传文件、下载页面或计算哈希。
 
-helper默认读取自身 Skill根目录的连接，支持 `check-update / list / create / publish / link`，仅依赖 Python3.10+ 标准库；`--connection PATH` 与旧的 `--session PATH` 可选。`--server` 仅适用于首次或指定站点的更新检查，不能改写其他发布命令的站点。文件同版本同哈希复用，链接同版本同URL复用，类型或内容不同则说明冲突。上传超时后查询恢复，未确认结果不会报成功。
+helper默认读取自身 Skill根目录的连接，支持 `check-update / list / create / publish / link / deltas / build-delta`，仅依赖 Python3.10+ 标准库；`--connection PATH` 与旧的 `--session PATH` 可选。`--server` 仅适用于首次或指定站点的更新检查，不能改写其他发布命令的站点。文件同版本同哈希复用，链接同版本同URL复用，类型或内容不同则说明冲突。上传超时后查询恢复，未确认结果不会报成功。
+
+Skill 1.2.0加入服务端差分状态和实际客户端更新接入。开发者仍上传完整目标包，服务端后台从最近较低版本同包装旧包生成差分，并始终保留完整包；Agent电脑不需要安装差分工具。`publish` 在完整包确认后返回 `delta` 状态，不等待生成；`pending/building` 不能报成差分已就绪。旧服务不支持差分时明确显示 `unsupported`，完整包发布仍算成功。
+
+需要指定基准、补做旧版本对或重试失败记录时：
+
+```text
+python scripts/publish.py publish --software-id SOFTWARE_UUID --version 2.0.0 --package MyApp.zip --delta-from 1.0.0
+python scripts/publish.py deltas SOFTWARE_UUID
+python scripts/publish.py build-delta SOFTWARE_UUID --from-version 1.0.0 --to-version 2.0.0
+```
+
+首次为有源码的应用接入 ManagerCore 更新时，Agent按本次授权完成实际客户端的检查、下载、应用更新和完整包回退，优先使用匹配的增量，并适配退出/安装或替换、失败恢复和更新后重启流程；只要求发布现成包或访问地址时按请求发布，不额外修改源码或其他系统。实际接入时，从本站匿名下载 `/api/v1/browser/sdks/managercore-updates/download` 中的 `ManagerCore.Updates` SDK源码和 `examples/UpdateClient`。客户端使用 `/api/v1/distribution/software/{id}/updates?currentVersion=...&baseSha256=...`；只有实际旧包哈希、版本与ready记录匹配时才提供差分，否则使用完整包。差分算法为 `xdelta3-3.2.1-lzma`、体积小于全包60%，沿用SDK指定的内嵌工具。
+
+ZIP/MSI等客户端要缓存原始发行文件作为下次基包，不能用安装目录替代；差分先还原到临时文件，目标大小与SHA-256一致后才能安装，损坏或应用失败时回退全包，用户取消则直接结束。最终区分完整包发布成功、差分生成状态、客户端代码接入和实际运行验收结果。
 
 命令和 API细节见仓库 [managercore-publish Skill](../skills/managercore-publish/SKILL.md) 及其 `references/api.md`。

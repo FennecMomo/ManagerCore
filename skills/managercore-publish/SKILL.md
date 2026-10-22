@@ -1,8 +1,8 @@
 ---
 name: managercore-publish
-description: 将当前项目、发行安装包、压缩包或应用访问地址发布到 ManagerCore。一次安装并保存连接后可直接调用，按稳定软件标识复用应用，处理版本与上传结果校验。
+description: 将项目安装包或访问地址发布到 ManagerCore，并为实际客户端接入检查、下载和完整包回退的增量更新。一次安装并保存连接后可复用，处理软件身份、版本、发布结果与差分状态。
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # 发布到 ManagerCore
@@ -16,6 +16,9 @@ metadata:
 - `update_check_failed` 时说明暂时无法确认版本，可以继续用已有本地 Skill发布，不把检查失败说成已是最新版。helper只检查，不自行替换文件；普通发布命令不依赖额外检查网络请求。
 - 用户说“上传项目”时，优先使用项目现有发行包；源码项目可按用户意图构建或把实际需要的内容打成 ZIP。复用既有构建约定，不擅自改版本；缺少必要的软件身份、版本或产物信息时再问。已有发布授权无需重复确认。
 - 先 `list`，按稳定 `softwareKey` 或指定 softwareId选择应用；需要时 `create`。同一发布者和 key复用已有应用，不按显示名称猜测身份，也不覆盖已有资料。
-- 本地文件使用 `publish --software-id ... --version ... --package ...`；网站或内网应用使用 `link --software-id ... --version ... --url http://intranet:8080`。
+- 首次为有源码的应用接入 ManagerCore 更新时，按本次授权完成实际客户端的检查、下载、应用更新和完整包回退，优先使用匹配的增量，不以“上传成功”代替客户端适配。读取 [API 与客户端接入说明](references/api.md#客户端接入)；从当前连接站点匿名下载 `/api/v1/browser/sdks/managercore-updates/download` 的 `ManagerCore.Updates` SDK源码和 `examples/UpdateClient`，按项目技术栈接入，并沿用其中内嵌的指定差分工具。已有更新系统则适配它的协议和安装退出流程，不另造重复更新入口。只要求发布现成包或访问地址时按请求发布，不额外修改源码或其他系统。
+- 本地文件仍用 `publish --software-id ... --version ... --package ...` 上传完整目标包；服务端后台选择最近较低版本的同包装旧包生成差分，Agent本机不需要安装 xdelta。helper发布确认后返回 `delta` 状态，不等待后台生成，也不把 `pending/building` 报成可用差分。
+- 需要指定旧版本或补做差分时，用 `publish ... --delta-from OLD_VERSION`，或 `build-delta SOFTWARE_ID --from-version OLD --to-version NEW`；同内容目标包已存在也能排队。`deltas SOFTWARE_ID` 查询 `pending/building/ready/skipped/failed` 及原因，失败可显式重试。旧站点不支持差分时返回 `unsupported`，完整包发布仍有效。访问地址继续用 `link --software-id ... --version ... --url http://intranet:8080`，不参与二进制差分。
 - 同版本同文件大小/哈希，或同版本同访问地址，直接复用；不同类型或内容冲突时说明原因，不自动换版本绕过。超时先查询历史恢复，不能把未确认结果报成成功。
-- 报告应用、版本和可用地址。文件发布附带大小/SHA-256，需要完整下载核验时加 `--verify-download`；访问地址无需下载文件或计算哈希。
+- 客户端按原始基包的 SHA-256 和版本精确请求更新；文件哈希是判定依据。EXE可使用未被修改的旧程序，ZIP/MSI等必须缓存原始旧发行文件，不能拿安装目录替代。只应用 `ready`、算法为 `xdelta3-3.2.1-lzma` 且补丁小于完整包60%的差分；还原到临时文件并核对目标大小/哈希，失败回退完整包，用户取消直接结束。按实际应用实现退出、安装/替换与恢复，不覆盖用户资料。
+- 报告应用、版本、可用地址和差分实际状态。文件发布附带大小/SHA-256，需要完整下载核验时加 `--verify-download`；访问地址无需下载文件或计算哈希。区分“完整包已发布”“差分已就绪”“客户端已接入/验收”，并如实说明尚未完成的运行环境验证。

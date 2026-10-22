@@ -3,9 +3,10 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.7.1</Version>
+    <Version>0.8.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ManagerCore.Updates\ManagerCore.Updates.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.12" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.12" />
@@ -18,5 +19,7 @@
     <EmbeddedResource Include="..\skills\managercore-publish\SKILL.md" LogicalName="ManagerCore.AgentSkill.SKILL.md" />
     <EmbeddedResource Include="..\skills\managercore-publish\scripts\publish.py" LogicalName="ManagerCore.AgentSkill.publish.py" />
     <EmbeddedResource Include="..\skills\managercore-publish\references\api.md" LogicalName="ManagerCore.AgentSkill.api.md" />
+    <EmbeddedResource Include="..\ManagerCore.Updates\**\*" Exclude="..\ManagerCore.Updates\bin\**;..\ManagerCore.Updates\obj\**" LogicalName="ManagerCore.UpdateSdk/ManagerCore.Updates/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\examples\UpdateClient\**\*" Exclude="..\examples\UpdateClient\bin\**;..\examples\UpdateClient\obj\**" LogicalName="ManagerCore.UpdateSdk/examples/UpdateClient/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

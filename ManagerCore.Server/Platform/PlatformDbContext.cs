@@ -11,6 +11,7 @@ namespace ManagerCore.Server.Platform;
 public sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : IdentityDbContext<IdentityUser>(options)
 {
     public DbSet<SoftwareRelease> Releases => Set<SoftwareRelease>();
+    public DbSet<SoftwareDelta> Deltas => Set<SoftwareDelta>();
     public DbSet<SoftwareRecord> Software => Set<SoftwareRecord>();
     public DbSet<FeedbackRecord> Feedback => Set<FeedbackRecord>();
     public DbSet<FeedbackAttachment> Attachments => Set<FeedbackAttachment>();
@@ -23,6 +24,15 @@ public sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> option
         builder.Entity<SoftwareRelease>().HasOne(x => x.Software).WithMany().HasForeignKey(x => x.SoftwareId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<SoftwareRelease>().HasIndex(x => new { x.SoftwareId, x.Version }).IsUnique();
         builder.Entity<SoftwareRelease>().Property(x => x.PublishedUtc).HasConversion(value => value, value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
+        builder.Entity<SoftwareDelta>().HasOne(x => x.Software).WithMany().HasForeignKey(x => x.SoftwareId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<SoftwareDelta>().HasOne(x => x.FromRelease).WithMany().HasForeignKey(x => x.FromReleaseId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<SoftwareDelta>().HasOne(x => x.ToRelease).WithMany().HasForeignKey(x => x.ToReleaseId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<SoftwareDelta>().HasIndex(x => new { x.FromReleaseId, x.ToReleaseId }).IsUnique();
+        builder.Entity<SoftwareDelta>().HasIndex(x => new { x.Status, x.CreatedUtc });
+        builder.Entity<SoftwareDelta>().Property(x => x.CreatedUtc).HasConversion(value => value, value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
+        builder.Entity<SoftwareDelta>().Property(x => x.UpdatedUtc).HasConversion(value => value, value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
+        builder.Entity<SoftwareDelta>().Property(x => x.StartedUtc).HasConversion(value => value, value => value.HasValue ? DateTime.SpecifyKind(value.Value, DateTimeKind.Utc) : (DateTime?)null);
+        builder.Entity<SoftwareDelta>().Property(x => x.CompletedUtc).HasConversion(value => value, value => value.HasValue ? DateTime.SpecifyKind(value.Value, DateTimeKind.Utc) : (DateTime?)null);
         builder.Entity<SoftwareRecord>().HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<SoftwareRecord>().HasIndex(x => x.OwnerId);
         builder.Entity<SoftwareRecord>().HasIndex(x => new { x.OwnerId, x.SoftwareKey }).IsUnique();

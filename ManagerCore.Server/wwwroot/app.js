@@ -398,7 +398,7 @@ async function renderMarket(ticket, target) {
 
 async function renderDistribution(ticket) {
   if (ticket !== state.renderTicket) return;
-  const wrap = el('div'); wrap.append(pageHeading('开发者后台', '发布安装包或访问地址，也可以安装 Skill 让 Agent 直接发布。', [button('安装发布 Skill / 复制安装提示词', 'button secondary agent-publish-trigger', openAgentPublish)]));
+  const wrap = el('div'); wrap.append(pageHeading('开发者后台', '发布安装包或访问地址；安装包更新自动准备增量分发。', [button('安装发布 Skill / 复制安装提示词', 'button secondary agent-publish-trigger', openAgentPublish)]));
   if (!state.software.length) { const card = el('section', 'card'); card.append(empty('↥', '先登记一款软件', '登记后即可在这里发布版本。', button('登记软件', 'button primary', () => openSoftware()))); wrap.append(card); $('content').replaceChildren(wrap); return; }
   const panel = el('section', 'card release-publish'), form = el('form'), fields = el('div', 'release-fields');
   const choices = select(softwareOptions(false), state.distributionSoftwareId || state.software[0].id); if (!choices.value) choices.value = state.software[0].id;
@@ -414,12 +414,12 @@ async function renderDistribution(ticket) {
   const updateKind = () => { const isLink = kind.value === 'link'; fileLabel.hidden = isLink; file.required = !isLink; file.disabled = isLink; urlLabel.hidden = !isLink; url.required = isLink; url.disabled = !isLink; publish.textContent = isLink ? '发布访问地址' : '上传并发布'; note.textContent = isLink ? '发布 HTTP 或 HTTPS 访问地址，访客可从应用目录直接打开。请为更新使用新版本号。' : '支持 EXE、MSI、MSIX、MSIXBundle、ZIP、7Z，单个最多 1 GiB。同一版本不能覆盖，更新时请使用新版本号。'; };
   kind.addEventListener('change', updateKind); updateKind();
   form.append(kindLabel, fields, fileLabel, urlLabel, note, error, publish, progress); panel.append(el('h2', '', '发布新版本'), form); wrap.append(panel);
-  const history = el('section', 'card release-history'); wrap.append(history); $('content').replaceChildren(wrap);
+  const history = el('section', 'card release-history'), deltaPanel = el('section', 'card release-deltas'); deltaPanel.id = 'releaseDeltas'; wrap.append(history, deltaPanel); $('content').replaceChildren(wrap);
   let historyTicket = 0;
   const load = async () => {
-    const request = ++historyTicket; state.distributionSoftwareId = choices.value; history.replaceChildren(loading());
+    const request = ++historyTicket, softwareId = choices.value; state.distributionSoftwareId = softwareId; history.replaceChildren(loading()); deltaPanel.replaceChildren(loading());
     try {
-      const data = await api(`/api/v1/distribution/software/${encodeURIComponent(choices.value)}/releases`);
+      const [data, deltas] = await Promise.all([api(`/api/v1/distribution/software/${encodeURIComponent(softwareId)}/releases`), api(`/api/v1/distribution/software/${encodeURIComponent(softwareId)}/deltas`)]);
       if (request !== historyTicket || ticket !== state.renderTicket) return;
       history.replaceChildren(el('h2', '', '已发布版本'));
       if (!data.items.length) history.append(el('p', 'muted', '尚未发布版本，发布后会自动出现在应用目录。'));
@@ -430,7 +430,26 @@ async function renderDistribution(ticket) {
         if (isLink) { link.target = '_blank'; link.rel = 'noopener noreferrer'; } else link.setAttribute('download', release.fileName);
         row.append(copy, link); history.append(row);
       }
-    } catch (failure) { if (request === historyTicket && ticket === state.renderTicket) history.replaceChildren(errorCard(failure, load)); }
+      deltaPanel.replaceChildren(el('h2', '', '增量更新分发'), el('p', 'muted', '发布新安装包后，服务端从最近的低版本同类型包生成增量包。补丁小于完整包的 60% 且重建校验通过后提供下载；完整包始终保留。'));
+      const refresh = button('刷新增量状态', 'button secondary compact', load); refresh.id = 'refreshDeltas'; deltaPanel.append(refresh);
+      const sdk = el('a', 'button secondary compact', '下载客户端更新 SDK / 示例'); sdk.href = '/api/v1/browser/sdks/managercore-updates/download'; deltaPanel.append(sdk);
+      if (!deltas.items.length) deltaPanel.append(el('p', 'muted', '至少需要两个安装包版本才能生成增量包；访问地址不参与差分。'));
+      const labels = { pending: '等待生成', building: '正在生成', ready: '可分发', skipped: '使用完整包', failed: '生成失败，使用完整包' };
+      for (const delta of deltas.items) {
+        const row = el('div', 'release-row'), copy = el('div');
+        copy.append(el('strong', '', `v${delta.fromVersion} → v${delta.toVersion} · ${labels[delta.status] || delta.status}`));
+        if (delta.status === 'ready') copy.append(el('p', 'muted', `${size(delta.patchSize)} / 完整包 ${size(delta.toSize)} · 节省 ${Math.round((1 - delta.patchSize / delta.toSize) * 100)}%`));
+        else if (delta.reason) copy.append(el('p', 'muted', delta.reason));
+        row.append(copy);
+        if (delta.status === 'ready') { const link = el('a', 'button secondary compact', '下载增量包'); link.href = delta.patchUrl; row.append(link); }
+        if (['failed', 'skipped'].includes(delta.status)) row.append(button('重新生成', 'button secondary compact', async event => {
+          try { await busy(event.currentTarget, () => api(`/api/v1/distribution/software/${encodeURIComponent(softwareId)}/deltas`, { method: 'POST', body: { fromVersion: delta.fromVersion, toVersion: delta.toVersion } })); await load(); }
+          catch (failure) { toast(failure.message); }
+        }));
+        deltaPanel.append(row);
+      }
+      deltaPanel.append(el('p', 'muted', '客户端需接入更新 API，并用实际旧发行文件的 SHA-256 选择补丁。普通网页无法检测已安装版本。'));
+    } catch (failure) { if (request === historyTicket && ticket === state.renderTicket) { history.replaceChildren(errorCard(failure, load)); deltaPanel.replaceChildren(); } }
   };
   choices.addEventListener('change', load);
   form.addEventListener('submit', async event => {
