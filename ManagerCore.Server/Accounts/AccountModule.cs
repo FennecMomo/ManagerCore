@@ -22,13 +22,13 @@ public static partial class AccountModule
             var user = new IdentityUser(input.Username);
             var result = await users.CreateAsync(user, input.Password);
             if (!result.Succeeded) return Api.Error(400, IdentityError(result));
-            await signIn.SignInAsync(user, false);
+            await signIn.SignInAsync(user, true);
             return Results.Created("/api/v1/account/me", new { id = user.Id, username = user.UserName });
         }).Csrf().RequireRateLimiting("account");
         group.MapPost("/login", async (Credentials input, SignInManager<IdentityUser> signIn) =>
         {
             if (string.IsNullOrWhiteSpace(input.Username) || string.IsNullOrEmpty(input.Password) || input.Password.Length > 128) return Api.Error(400, "请填写用户名和密码。");
-            var result = await signIn.PasswordSignInAsync(input.Username, input.Password, false, false);
+            var result = await signIn.PasswordSignInAsync(input.Username, input.Password, true, false);
             return result.Succeeded ? Results.Ok(new { username = input.Username }) : Api.Error(401, "用户名或密码不正确。");
         }).Csrf().RequireRateLimiting("account");
         group.MapPost("/logout", async (SignInManager<IdentityUser> signIn) => { await signIn.SignOutAsync(); return Results.NoContent(); }).RequireAuthorization().Csrf();

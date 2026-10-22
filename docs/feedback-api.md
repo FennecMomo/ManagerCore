@@ -9,7 +9,7 @@
 | 方法与路径 | 请求/行为 |
 | --- | --- |
 | `POST /api/v1/account/register` | `{username,password}`；成功自动登录 |
-| `POST /api/v1/account/login` | `{username,password}`；建立会话 |
+| `POST /api/v1/account/login` | `{username,password}`；建立 30 天持久会话 |
 | `GET /api/v1/account/me` | 当前账号 `{id,username}`，未登录 401 |
 | `POST /api/v1/account/logout` | 注销，须登录与 CSRF |
 | `POST /api/v1/account/change-password` | `{currentPassword,newPassword}`，须登录与 CSRF |
@@ -125,3 +125,5 @@ X-Feedback-Token: <本条反馈独立随机凭证>
 网页默认显示当前发布者全部软件、全部状态，提供项目、分类、状态、接入来源、标题/正文搜索和每页 20/50/100 条；“清除筛选”恢复全部状态。已完成、已拒绝和用户关闭条目可以直接查到。列表返回 `bodyPreview`（最多 240 字）、版本、提交者及附件数量，详情保留完整正文、环境和附件。
 
 `GET /api/v1/manage/feedback` 新增 `source=api|auto|all`（省略也是全部来源）。api 表示原软件 ID 接入，auto 表示携带单软件凭据接入；来源由服务器记录，客户端不可伪造 metadata 来源。此平台尚未接入 GitHub Issue，不显示不存在的 GitHub 来源。为保持 HTTP 兼容，列表 API 省略 status 时仍是 processing；网页显式请求 status=all。详情及列表的 source 为新增响应字段，旧客户端可忽略。
+
+0.4.0 默认入口改为匿名应用目录；点击“发布应用”才进入登录检查，有效会话 Cookie 自动跳过登录页。账号 Cookie 为 30 天持久 Cookie，退出清除，修改密码/本机重置按现有 Identity 安全戳更新规则处理。Cookie 按主机保存，localhost、IP 和 root.internal 不共用登录状态，同一主机的80与5088端口可共用。管理和反馈权限边界不变。

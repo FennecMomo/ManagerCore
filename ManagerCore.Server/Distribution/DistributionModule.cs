@@ -19,7 +19,7 @@ public static class DistributionModule
                 .ToDictionary(x => x.Key, x => x.MaxBy(r => Version.Parse(r.Version))!);
             var publishers = await db.Users.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.UserName);
             return Results.Ok(new { items = software.Select(x => new { x.Id, x.Name, x.Description, publisher = publishers.GetValueOrDefault(x.OwnerId), release = releases.TryGetValue(x.Id, out var latest) ? View(latest) : null }) });
-        });
+        }).AllowAnonymous();
         group.MapGet("/software/{id:guid}/releases", async (Guid id, HttpContext http, PlatformDbContext db) =>
         {
             if (!await Owns(db, http, id)) return Results.NotFound();
@@ -34,13 +34,13 @@ public static class DistributionModule
             if (http.Request.ContentLength > PackageStorage.MaxRequestBytes) return Api.Error(413, "安装包最多 1 GiB。");
             return await storage.PublishAsync(id, http, db, token);
         }).Csrf();
-        group.MapGet("/releases/{id:guid}/download", async (Guid id, PlatformDbContext db, PackageStorage storage) =>
+        group.MapGet("/releases/{id:guid}/download", async (Guid id, HttpContext http, PlatformDbContext db, PackageStorage storage) =>
         {
-            var release = await db.Releases.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id);
-            if (release is null || !File.Exists(storage.PathFor(id))) return Results.NotFound();
+            var release = await db.Releases.AsNoTracking().Include(x => x.Software).SingleOrDefaultAsync(x => x.Id == id);
+            if (release is null || (!release.Software.IsListed && (http.User.Identity?.IsAuthenticated != true || release.Software.OwnerId != http.User.OwnerId())) || !File.Exists(storage.PathFor(id))) return Results.NotFound();
             return Results.File(storage.PathFor(id), "application/octet-stream", release.FileName,
                 lastModified: new DateTimeOffset(release.PublishedUtc), entityTag: new EntityTagHeaderValue('"' + release.Sha256 + '"'), enableRangeProcessing: true);
-        });
+        }).AllowAnonymous();
     }
     private static Task<bool> Owns(PlatformDbContext db, HttpContext http, Guid id) => db.Software.AnyAsync(x => x.Id == id && x.OwnerId == http.User.OwnerId());
     private static object View(SoftwareRelease x) => new { x.Id, x.SoftwareId, x.Version, x.FileName, x.Size, x.Sha256, x.PublishedUtc, downloadUrl = $"/api/v1/distribution/releases/{x.Id}/download" };

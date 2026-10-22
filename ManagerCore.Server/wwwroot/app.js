@@ -3,7 +3,7 @@ const categories = { Problem: '问题', Suggestion: '建议', Experience: '体�
 const feedbackSources = { api: '软件 ID 接入', auto: '自动建档接入' };
 const statuses = { PendingReview: '待接受', Accepted: '已接受', Rejected: '已拒绝', Completed: '已完成', UserClosed: '用户已关闭' };
 const views = { market: '应用市场', overview: '概览', software: '我的软件', feedback: '用户反馈', distribution: '软件分发', account: '账号设置' };
-const state = { user: null, software: [], csrf: null, csrfPromise: null, view: 'market', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, filters: { softwareId: '', category: '', status: 'all', source: '', query: '', page: 1, pageSize: 20 } };
+const state = { user: null, software: [], csrf: null, csrfPromise: null, view: 'catalog', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, filters: { softwareId: '', category: '', status: 'all', source: '', query: '', page: 1, pageSize: 20 } };
 let toastTimer, searchTimer;
 
 function el(tag, className, text) {
@@ -64,7 +64,7 @@ function showAuth() {
   state.user = null; state.software = []; state.detail = null; state.csrf = null;
   state.renderTicket++; state.feedbackTicket++; state.detailTicket++;
   closeDialogs(); closeSidebar();
-  $('boot').hidden = true; $('workspace').hidden = true; $('auth').hidden = false;
+  $('boot').hidden = true; $('catalog').hidden = true; $('workspace').hidden = true; $('auth').hidden = false;
   document.title = 'ManagerCore · 登录';
 }
 async function csrf() {
@@ -92,7 +92,7 @@ async function api(url, options = {}) {
   if (!response.ok) {
     const error = new Error(payload?.detail || payload?.title || (response.status === 401 ? '登录已过期，请重新登录。' : text || `请求失败（${response.status}）`));
     error.status = response.status;
-    if (response.status === 401 && state.user) { showAuth(); toast('登录已过期，请重新登录。'); }
+    if (response.status === 401 && state.user && state.view !== 'catalog') { showAuth(); toast('登录已过期，请重新登录。'); }
     throw error;
   }
   return payload;
@@ -105,10 +105,9 @@ async function busy(node, action, label = '处理中…') {
 async function loadSoftware() { const result = await api('/api/v1/software'); state.software = result.items || []; $('softwareNavCount').textContent = String(state.software.length); }
 function avatar(username) { return Array.from(username || 'M')[0].toUpperCase(); }
 function showWorkspace() {
-  $('boot').hidden = true; $('auth').hidden = true; $('workspace').hidden = false;
+  $('boot').hidden = true; $('catalog').hidden = true; $('auth').hidden = true; $('workspace').hidden = false;
   $('sidebarUsername').textContent = state.user.username; $('headerUsername').textContent = state.user.username;
   $('sidebarAvatar').textContent = avatar(state.user.username); $('headerAvatar').textContent = avatar(state.user.username);
-  renderRoute();
 }
 function closeSidebar() { $('sidebar').classList.remove('open'); $('sidebarBackdrop').hidden = true; $('mobileMenu').setAttribute('aria-expanded', 'false'); }
 function navigate(view) { if (location.hash === `#${view}`) renderRoute(); else location.hash = view; }
@@ -119,23 +118,42 @@ function jumpFeedback(softwareId = '', id = null) {
   navigate('feedback');
 }
 async function renderRoute() {
-  if (!state.user) return;
-  const name = location.hash.slice(1).split('?')[0]; state.view = views[name] ? name : 'market';
-  const ticket = ++state.renderTicket; state.detail = null; state.detailTicket++;
-  closeSidebar();
-  $('breadcrumbTitle').textContent = views[state.view]; document.title = `ManagerCore · ${views[state.view]}`;
-  document.querySelectorAll('[data-view]').forEach(link => { const active = link.dataset.view === state.view; link.classList.toggle('active', active); if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
-  const current = state.view;
+  const name = location.hash.slice(1).split('?')[0];
+  const current = views[name] && name !== 'market' ? name : 'catalog';
+  const ticket = ++state.renderTicket; state.view = current; state.detail = null; state.detailTicket++;
+  closeDialogs(); closeSidebar();
+  if (current === 'catalog') {
+    $('boot').hidden = true; $('auth').hidden = true; $('workspace').hidden = true; $('catalog').hidden = false;
+    document.title = 'ManagerCore · 应用目录';
+    $('catalogContent').replaceChildren(loading());
+    try { await renderMarket(ticket, $('catalogContent')); }
+    catch (failure) { if (ticket === state.renderTicket) $('catalogContent').replaceChildren(errorCard(failure, renderRoute)); }
+    return;
+  }
+  $('catalog').hidden = true; $('auth').hidden = true; $('workspace').hidden = true; $('boot').hidden = false;
+  try {
+    // Only publisher routes inspect the saved session; the public directory never requires login.
+    const user = await api('/api/v1/account/me');
+    if (ticket !== state.renderTicket) return;
+    state.user = user; await loadSoftware();
+    if (ticket !== state.renderTicket) return;
+    showWorkspace();
+  } catch (failure) {
+    if (ticket !== state.renderTicket) return;
+    showAuth(); if (failure.status !== 401) showError('authError', failure.message);
+    return;
+  }
+  $('breadcrumbTitle').textContent = views[current]; document.title = `ManagerCore · ${views[current]}`;
+  document.querySelectorAll('[data-view]').forEach(link => { const active = link.dataset.view === current; link.classList.toggle('active', active); if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
   $('content').classList.toggle('feedback-wide', current === 'feedback');
   $('content').replaceChildren(loading());
   try {
-    if (current === 'market') await renderMarket(ticket);
-    else if (current === 'overview') await renderOverview(ticket);
+    if (current === 'overview') await renderOverview(ticket);
     else if (current === 'software') renderSoftware(ticket);
     else if (current === 'feedback') renderFeedback(ticket);
     else if (current === 'distribution') await renderDistribution(ticket);
     else renderAccount(ticket);
-  } catch (error) { if (ticket === state.renderTicket && state.user) $('content').replaceChildren(errorCard(error, renderRoute)); }
+  } catch (failure) { if (ticket === state.renderTicket && state.user) $('content').replaceChildren(errorCard(failure, renderRoute)); }
 }
 
 async function renderOverview(ticket) {
@@ -284,10 +302,10 @@ async function updateStatus(id, status, rejectionReason = null) {
   if (state.view === 'feedback') await Promise.all([loadFeedback(), loadDetail(id)]);
   toast(status === 'Rejected' ? '反馈已拒绝，原因已保存。' : status === 'Completed' ? '反馈已标记完成。' : '反馈已接受。');
 }
-async function renderMarket(ticket) {
+async function renderMarket(ticket, target) {
   const result = await api('/api/v1/distribution/market');
   if (ticket !== state.renderTicket) return;
-  const wrap = el('div'); wrap.append(pageHeading('应用市场', '发现团队的软件，下载最新发布版本。', [button('发布应用 →', 'button primary', () => navigate('distribution'))]));
+  const wrap = el('div'); wrap.append(pageHeading('应用目录', '发现团队的软件，无需登录即可浏览和下载。'));
   const toolbar = el('div', 'market-toolbar'), search = el('input', 'filter-control'); search.type = 'search'; search.placeholder = '搜索应用、简介或发布者'; search.setAttribute('aria-label', '搜索应用');
   const count = el('span', 'muted'); toolbar.append(search, count); wrap.append(toolbar);
   const grid = el('section', 'market-grid'); grid.setAttribute('aria-label', '所有应用');
@@ -307,14 +325,14 @@ async function renderMarket(ticket) {
       } else { const unavailable = button('暂无安装包', 'button secondary full-width'); unavailable.disabled = true; card.append(el('p', 'market-file', '等待发布者上传'), unavailable); }
       grid.append(card);
     }
-    if (!items.length) grid.append(empty('▦', query ? '没有找到匹配的应用' : '应用市场还没有软件', query ? '试试其他名称或发布者。' : '在“我的软件”登记应用，再到“软件分发”上传安装包。'));
+    if (!items.length) grid.append(empty('▦', query ? '没有找到匹配的应用' : '应用目录还没有软件', query ? '试试其他名称或发布者。' : '发布者可从右上角“发布应用”进入工作台，登记并发布软件。'));
   };
-  search.addEventListener('input', draw); draw(); wrap.append(grid); $('content').replaceChildren(wrap);
+  search.addEventListener('input', draw); draw(); wrap.append(grid); target.replaceChildren(wrap);
 }
 
 async function renderDistribution(ticket) {
   if (ticket !== state.renderTicket) return;
-  const wrap = el('div'); wrap.append(pageHeading('软件分发', '上传版本与安装包，发布后所有登录用户均可从应用市场下载。'));
+  const wrap = el('div'); wrap.append(pageHeading('软件分发', '上传版本与安装包，发布后所有访客均可从应用目录下载。'));
   if (!state.software.length) { const card = el('section', 'card'); card.append(empty('↥', '先登记一款软件', '登记后即可在这里发布版本。', button('登记软件', 'button primary', () => openSoftware()))); wrap.append(card); $('content').replaceChildren(wrap); return; }
   const panel = el('section', 'card release-publish'), form = el('form'), fields = el('div', 'release-fields');
   const choices = select(softwareOptions(false), state.distributionSoftwareId || state.software[0].id); if (!choices.value) choices.value = state.software[0].id;
@@ -360,12 +378,12 @@ function renderAccount(ticket) {
   const error = el('p', 'form-error'); error.hidden = true; error.setAttribute('role', 'alert'); const submit = el('button', 'button primary', '保存新密码'); submit.type = 'submit'; form.append(error, submit);
   form.addEventListener('submit', async event => { event.preventDefault(); error.hidden = true; if (inputs.newPassword.value !== inputs.confirmPassword.value) { error.textContent = '两次输入的新密码不一致。'; error.hidden = false; return; } try { await busy(submit, () => api('/api/v1/account/change-password', { method: 'POST', body: { currentPassword: inputs.currentPassword.value, newPassword: inputs.newPassword.value } })); form.reset(); state.csrf = null; toast('登录密码已更新。'); } catch (failure) { if (failure.status !== 401) { error.textContent = failure.message; error.hidden = false; } } }); password.append(form); grid.append(profile, password); wrap.append(grid); $('content').replaceChildren(wrap);
 }
-async function logout() { try { await api('/api/v1/account/logout', { method: 'POST' }); showAuth(); $('authPassword').value = ''; toast('已退出登录。'); } catch (error) { report(error); } }
+async function logout() { try { await api('/api/v1/account/logout', { method: 'POST' }); state.user = null; state.software = []; state.csrf = null; $('authPassword').value = ''; navigate('catalog'); toast('已退出登录。'); } catch (error) { report(error); } }
 
 $('authToggle').addEventListener('click', () => { state.register = !state.register; $('authTitle').textContent = state.register ? '创建发布者账号' : '欢迎回来'; $('authSubtitle').textContent = state.register ? '创建账号，开始管理你的软件与反馈。' : '登录账号，查看你的软件和用户反馈。'; $('authSubmit').textContent = state.register ? '创建账号并登录 →' : '登录管理中心 →'; $('authSwitchText').textContent = state.register ? '已经有账号？' : '还没有账号？'; $('authToggle').textContent = state.register ? '返回登录' : '创建账号'; $('authPassword').autocomplete = state.register ? 'new-password' : 'current-password'; showError('authError', ''); });
 $('authForm').addEventListener('submit', async event => {
   event.preventDefault(); showError('authError', '');
-  try { await busy($('authSubmit'), async () => { await api(`/api/v1/account/${state.register ? 'register' : 'login'}`, { method: 'POST', body: { username: $('authUsername').value.trim(), password: $('authPassword').value } }); state.csrf = null; state.user = await api('/api/v1/account/me'); await loadSoftware(); $('authPassword').value = ''; showWorkspace(); }); }
+  try { await busy($('authSubmit'), async () => { await api(`/api/v1/account/${state.register ? 'register' : 'login'}`, { method: 'POST', body: { username: $('authUsername').value.trim(), password: $('authPassword').value } }); state.csrf = null; $('authPassword').value = ''; await renderRoute(); }); }
   catch (error) { showError('authError', error.message); }
 });
 $('softwareForm').addEventListener('submit', async event => {
@@ -386,8 +404,5 @@ window.addEventListener('hashchange', renderRoute);
 window.addEventListener('keydown', event => { if (event.key === 'Escape') closeSidebar(); });
 window.addEventListener('resize', () => { if (window.innerWidth > 760) closeSidebar(); });
 
-async function boot() {
-  try { state.user = await api('/api/v1/account/me'); await loadSoftware(); showWorkspace(); }
-  catch (error) { showAuth(); if (error.status !== 401) showError('authError', error.message); }
-}
-boot();
+// Every fresh visit starts at the public catalog unless a publisher link was explicitly opened.
+renderRoute();

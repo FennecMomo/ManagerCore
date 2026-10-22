@@ -3,10 +3,12 @@ param(
     [Parameter(Mandatory = $true)][string]$PackagePath,
     [string]$DataDirectory = (Join-Path $env:ProgramData 'ManagerCore'),
     [ValidateRange(1, 65535)][int]$Port = 5088,
+    [ValidateRange(0, 65535)][int]$HttpPort = 80,
     [string]$ListenAddress = '0.0.0.0'
 )
 . (Join-Path $PSScriptRoot 'Deployment.Common.ps1')
 Assert-Administrator
+if ($HttpPort -ne 0 -and $HttpPort -eq $Port) { throw "HttpPort must differ from Port, or be 0 to disable it." }
 $parsedAddress = $null
 if (-not [Net.IPAddress]::TryParse($ListenAddress, [ref]$parsedAddress)) { throw 'ListenAddress must be an IP address.' }
 $package = Get-SafeDirectory $PackagePath
@@ -60,17 +62,18 @@ try {
             }
         }
     }
-    $install = @{ product = 'ManagerCore'; version = $manifest.version; serviceName = 'ManagerCore'; programDirectory = $program; dataDirectory = $data; port = $Port; listenAddress = $ListenAddress; installedUtc = [DateTimeOffset]::UtcNow.ToString('O'); files = $newFiles }
+    $install = @{ product = 'ManagerCore'; version = $manifest.version; serviceName = 'ManagerCore'; programDirectory = $program; dataDirectory = $data; port = $Port; httpPort = $HttpPort; listenAddress = $ListenAddress; installedUtc = [DateTimeOffset]::UtcNow.ToString('O'); files = $newFiles }
     $install | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $program 'ManagerCore.install.json') -Encoding UTF8
     $exe = Join-Path $program 'ManagerCore.Server.exe'
     & icacls.exe $program /grant '*S-1-5-19:(OI)(CI)RX' /T /C /Q | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService access to program files.' }
-    $command = '"' + $exe + '" --data-dir "' + $data + '" --listen-address ' + $ListenAddress + ' --port ' + $Port
+    $command = '"' + $exe + '" --data-dir "' + $data + '" --listen-address ' + $ListenAddress + ' --port ' + $Port + ' --http-port ' + $HttpPort
     if ($service) { Invoke-Sc -Arguments @('config', 'ManagerCore', 'binPath=', $command, 'start=', 'delayed-auto', 'obj=', 'NT AUTHORITY\LocalService') }
     else { Invoke-Sc -Arguments @('create', 'ManagerCore', 'binPath=', $command, 'start=', 'delayed-auto', 'obj=', 'NT AUTHORITY\LocalService', 'DisplayName=', 'ManagerCore') }
     Invoke-Sc -Arguments @('description', 'ManagerCore', 'ManagerCore software management and feedback platform')
     if ($firewall) { Remove-NetFirewallRule -Name $firewallName }
-    $null = New-NetFirewallRule -Name $firewallName -DisplayName 'ManagerCore LAN (Private subnet)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -Program $exe -Profile Private -RemoteAddress LocalSubnet
+    $listenPorts = @($Port); if ($HttpPort -gt 0) { $listenPorts += $HttpPort }
+    $null = New-NetFirewallRule -Name $firewallName -DisplayName 'ManagerCore LAN (Private subnet)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $listenPorts -Program $exe -Profile Private -RemoteAddress LocalSubnet
     Start-Service -Name ManagerCore
     (Get-Service -Name ManagerCore).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     $ready = Wait-ManagerCoreReady $Port $ListenAddress $manifest.version

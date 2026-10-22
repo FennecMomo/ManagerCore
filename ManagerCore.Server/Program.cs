@@ -15,7 +15,7 @@ using System.Threading.RateLimiting;
 if (args.Contains("--version")) { Console.WriteLine(ServerVersion.Current); return; }
 if (args.Contains("--help"))
 {
-    Console.WriteLine("ManagerCore.Server [reset-password --username USER] [--data-dir PATH] [--listen-address IP] [--port PORT]\n默认端口 5088；环境变量 ManagerCore__DataDirectory / ListenAddress / Port。重置密码时先停止服务，密码通过提示输入。"); return;
+    Console.WriteLine("ManagerCore.Server [reset-password --username USER] [--data-dir PATH] [--listen-address IP] [--port PORT] [--http-port PORT|0]\n默认端口 5088；环境变量 ManagerCore__DataDirectory / ListenAddress / Port。重置密码时先停止服务，密码通过提示输入。"); return;
 }
 var reset = args.FirstOrDefault() == "reset-password";
 string? resetUsername = null;
@@ -24,11 +24,11 @@ var frameworkArgs = new List<string>();
 for (var index = reset ? 1 : 0; index < args.Length; index++)
 {
     var key = args[index];
-    if (key is "--data-dir" or "--listen-address" or "--port" or "--username")
+    if (key is "--data-dir" or "--listen-address" or "--port" or "--http-port" or "--username")
     {
         if (++index >= args.Length) throw new ArgumentException("参数缺少值：" + key);
         if (key == "--username") resetUsername = args[index];
-        else configurationOverrides["ManagerCore:" + (key == "--data-dir" ? "DataDirectory" : key == "--port" ? "Port" : "ListenAddress")] = args[index];
+        else configurationOverrides["ManagerCore:" + (key == "--data-dir" ? "DataDirectory" : key == "--port" ? "Port" : key == "--http-port" ? "HttpPort" : "ListenAddress")] = args[index];
     }
     else frameworkArgs.Add(key);
 }
@@ -36,7 +36,9 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = fr
 builder.Configuration.AddInMemoryCollection(configurationOverrides);
 var hostOptions = ServerOptions.Load(builder.Configuration);
 var listenHost = hostOptions.ListenAddress.Contains(':') ? $"[{hostOptions.ListenAddress}]" : hostOptions.ListenAddress;
-builder.WebHost.UseUrls($"http://{listenHost}:{hostOptions.Port}");
+var urls = new List<string> { $"http://{listenHost}:{hostOptions.Port}" };
+if (hostOptions.HttpPort is { } httpPort) urls.Add($"http://{listenHost}:{httpPort}");
+builder.WebHost.UseUrls(urls.ToArray());
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = FeedbackRules.MaxRequestBytes);
 builder.Logging.ClearProviders(); builder.Logging.AddJsonConsole();
 builder.Services.AddWindowsService(options => options.ServiceName = "ManagerCore");
@@ -60,7 +62,7 @@ builder.Services.AddIdentity<IdentityUser, IdentityRole>(options =>
 builder.Services.ConfigureApplicationCookie(options =>
 {
     options.Cookie.Name = "ManagerCore.Session"; options.Cookie.HttpOnly = true; options.Cookie.SameSite = SameSiteMode.Strict; options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-    options.ExpireTimeSpan = TimeSpan.FromHours(8); options.SlidingExpiration = true;
+    options.ExpireTimeSpan = TimeSpan.FromDays(30); options.SlidingExpiration = true;
     options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = 401; return Task.CompletedTask; };
     options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = 403; return Task.CompletedTask; };
 });

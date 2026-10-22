@@ -4,12 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>ManagerCore · 软件管理中心</title>
+  <title>ManagerCore · 应用目录</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <div id="boot" class="boot"><div class="brand-mark">M<span></span></div><p>正在连接管理中心…</p></div>
+  <div id="catalog" class="catalog-shell" hidden>
+    <header class="catalog-header"><a class="brand" href="#catalog"><div class="brand-mark">M<span></span></div><div>ManagerCore<small>应用目录</small></div></a><a id="publishApp" href="#distribution" class="button primary">＋ 发布应用</a></header>
+    <main id="catalogContent" class="catalog-content" tabindex="-1"></main>
+    <footer class="catalog-footer">ManagerCore · 发现应用，下载即用</footer>
+  </div>
   <main id="auth" class="auth-shell" hidden>
     <section class="auth-story">
       <a class="brand auth-brand" href="/"><div class="brand-mark">M<span></span></div><div>ManagerCore<small>SOFTWARE MANAGEMENT</small></div></a>
@@ -18,7 +23,7 @@
       <p class="auth-footer">软件管理 · 反馈协作 · 版本分发</p>
     </section>
     <section class="auth-form-section"><div class="auth-form-wrap">
-      <div class="auth-mini-brand">ManagerCore</div>
+      <a class="text-button back-catalog" href="#catalog">← 返回应用目录</a><div class="auth-mini-brand">ManagerCore</div>
       <span class="eyebrow">发布者工作台</span><h2 id="authTitle">欢迎回来</h2><p id="authSubtitle" class="muted">登录账号，查看你的软件和用户反馈。</p>
       <form id="authForm">
         <label class="field">用户名<input id="authUsername" name="username" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" title="3–32 位英文字母、数字或下划线" placeholder="3–32 位字母、数字或下划线"></label>
@@ -27,16 +32,16 @@
         <button id="authSubmit" class="button primary full-width" type="submit">登录管理中心 <span aria-hidden="true">→</span></button>
       </form>
       <p class="auth-switch"><span id="authSwitchText">还没有账号？</span> <button id="authToggle" type="button" class="text-button">创建账号</button></p>
-      <div class="auth-note"><span aria-hidden="true">◇</span><p>每个账号拥有独立的软件空间。<br>市场中可以下载所有应用，管理页只显示自己的软件与反馈。</p></div>
+      <div class="auth-note"><span aria-hidden="true">◇</span><p>每个账号拥有独立的软件空间。<br>应用目录无需登录，登录后管理自己发布的软件与反馈。</p></div>
     </div></section>
   </main>
   <div id="workspace" class="app-shell" hidden>
     <button id="sidebarBackdrop" class="sidebar-backdrop" aria-label="关闭导航" hidden></button>
     <aside id="sidebar" class="sidebar">
-      <a class="brand" href="#market"><div class="brand-mark">M<span></span></div><div>ManagerCore<small>软件管理中心</small></div></a>
+      <a class="brand" href="#catalog"><div class="brand-mark">M<span></span></div><div>ManagerCore<small>软件管理中心</small></div></a>
       <div class="nav-label">工作空间</div>
       <nav id="navigation" aria-label="主要导航">
-        <a href="#market" data-view="market"><span class="nav-icon" aria-hidden="true">▦</span>应用市场</a>
+        <a href="#catalog"><span class="nav-icon" aria-hidden="true">▦</span>返回应用目录</a>
         <a href="#overview" data-view="overview"><span class="nav-icon" aria-hidden="true">◫</span>概览</a>
         <a href="#software" data-view="software"><span class="nav-icon" aria-hidden="true">▦</span>我的软件<span id="softwareNavCount" class="nav-count">0</span></a>
         <a href="#feedback" data-view="feedback"><span class="nav-icon" aria-hidden="true">▤</span>用户反馈<span id="feedbackNavCount" class="nav-count"></span></a>

@@ -2,6 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using ManagerCore.Server.Platform;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace ManagerCore.Tests;
@@ -58,7 +61,7 @@ public sealed class DistributionTests
         using (var forbidden = await Publish(bob, a, "1.0.0")) await Api.Expect(forbidden, HttpStatusCode.NotFound);
         using (var forbidden = await bob.GetAsync($"{Prefix}/software/{a}/releases")) await Api.Expect(forbidden, HttpStatusCode.NotFound);
         using (var forbidden = await Publish(alice, a, "1.0.0", csrf: false)) await Api.Expect(forbidden, HttpStatusCode.BadRequest);
-        using (var forbidden = await anonymous.GetAsync($"{Prefix}/market")) await Api.Expect(forbidden, HttpStatusCode.Unauthorized);
+        using (var catalog = await anonymous.GetAsync($"{Prefix}/market")) await Api.Expect(catalog, HttpStatusCode.OK);
         using (var published = await Publish(alice, a, "1.10.0")) await Api.Expect(published, HttpStatusCode.Created);
         using (var older = await Publish(alice, a, "1.9.0")) await Api.Expect(older, HttpStatusCode.Created);
         using (var market = await bob.GetAsync($"{Prefix}/market"))
@@ -70,7 +73,7 @@ public sealed class DistributionTests
             Assert.Equal("1.10.0", release.GetProperty("version").GetString());
             Assert.EndsWith("Z", release.GetProperty("publishedUtc").GetString());
             var url = release.GetProperty("downloadUrl").GetString()!;
-            using (var forbidden = await anonymous.GetAsync(url)) await Api.Expect(forbidden, HttpStatusCode.Unauthorized);
+            using (var publicDownload = await anonymous.GetAsync(url)) await Api.Expect(publicDownload, HttpStatusCode.OK);
             using var download = await bob.GetAsync(url);
             await Api.Expect(download, HttpStatusCode.OK);
             var bytes = await download.Content.ReadAsByteArrayAsync();
@@ -79,7 +82,7 @@ public sealed class DistributionTests
             Assert.Equal("attachment", download.Content.Headers.ContentDisposition?.DispositionType);
             using var range = new HttpRequestMessage(HttpMethod.Get, url);
             range.Headers.Range = new RangeHeaderValue(0, 3);
-            using var partial = await bob.SendAsync(range);
+            using var partial = await anonymous.SendAsync(range);
             await Api.Expect(partial, HttpStatusCode.PartialContent);
             Assert.Equal("test", await partial.Content.ReadAsStringAsync());
         }
@@ -90,6 +93,97 @@ public sealed class DistributionTests
         using var history = await client.GetAsync($"{Prefix}/software/{a}/releases");
         Assert.Equal(2, (await Api.Json(history)).GetProperty("items").GetArrayLength());
         Assert.Equal(2, Directory.GetFiles(Path.Combine(app.DataDirectory, "packages")).Length);
+    }
+
+    [Fact]
+    public async Task AnonymousMarketHidesUnlistedProjectsAndPublicDownloadsKeepPrivateApisProtected()
+    {
+        using var app = new TestApp();
+        using var owner = await Api.Register(app, "public_catalog");
+        using var anonymous = app.CreateClient();
+        var listedId = (await Api.CreateSoftware(owner, "公开分发软件")).GetProperty("id").GetString()!;
+        using (var older = await Publish(owner, listedId, "1.0.0")) await Api.Expect(older, HttpStatusCode.Created);
+        using (var latest = await Publish(owner, listedId, "2.0.0")) await Api.Expect(latest, HttpStatusCode.Created);
+
+        using var registration = await Api.Mutate(owner, HttpMethod.Post, "/api/v1/software/feedback-registration",
+            new { softwareKey = "com.test.private.catalog", name = "内部反馈项目" });
+        await Api.Expect(registration, HttpStatusCode.OK);
+        var grant = await Api.Json(registration);
+        var privateId = grant.GetProperty("softwareId").GetString()!;
+        using var feedbackClient = app.CreateClient();
+        feedbackClient.DefaultRequestHeaders.Add("X-Software-Registration", grant.GetProperty("registrationToken").GetString());
+        var receipt = await Api.SubmitReceipt(feedbackClient, Api.Draft(privateId), Api.Token(), new Upload("private.txt", [1, 2, 3]));
+        var receiptId = receipt.GetProperty("id").GetString()!;
+        using var privateDetail = await owner.GetAsync($"/api/v1/manage/feedback/{receiptId}");
+        var attachmentUrl = (await Api.Json(privateDetail)).GetProperty("attachments")[0].GetProperty("url").GetString()!;
+
+        using (var catalog = await anonymous.GetAsync($"{Prefix}/market"))
+        {
+            await Api.Expect(catalog, HttpStatusCode.OK);
+            var body = await Api.Json(catalog);
+            var listed = Assert.Single(body.GetProperty("items").EnumerateArray());
+            Assert.Equal(listedId, listed.GetProperty("id").GetString());
+            Assert.Equal("2.0.0", listed.GetProperty("release").GetProperty("version").GetString());
+            var json = body.GetRawText();
+            Assert.DoesNotContain(privateId, json);
+            Assert.DoesNotContain("内部反馈项目", json);
+            Assert.DoesNotContain("registrationToken", json);
+            Assert.DoesNotContain("ownerId", json);
+        }
+        using (var history = await owner.GetAsync($"{Prefix}/software/{listedId}/releases"))
+        {
+            var releases = (await Api.Json(history)).GetProperty("items").EnumerateArray().ToArray();
+            Assert.Equal(2, releases.Length);
+            foreach (var release in releases)
+            {
+                using var download = await anonymous.GetAsync(release.GetProperty("downloadUrl").GetString());
+                await Api.Expect(download, HttpStatusCode.OK);
+                Assert.Equal("test package", await download.Content.ReadAsStringAsync());
+            }
+        }
+        foreach (var path in new[]
+        {
+            "/api/v1/account/me", "/api/v1/software", $"/api/v1/software/{privateId}",
+            "/api/v1/manage/feedback", "/api/v1/manage/feedback/stats", $"/api/v1/manage/feedback/{receiptId}", attachmentUrl,
+            $"{Prefix}/software/{listedId}/releases", $"{Prefix}/software/{privateId}/releases"
+        })
+        {
+            using var denied = await anonymous.GetAsync(path);
+            await Api.Expect(denied, HttpStatusCode.Unauthorized);
+        }
+        using var deniedUpload = await Publish(anonymous, listedId, "3.0.0");
+        await Api.Expect(deniedUpload, HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task UnlistedReleaseIsHiddenFromAnonymousAndOtherPublishersButOwnerCanDownload()
+    {
+        using var app = new TestApp();
+        using var owner = await Api.Register(app, "unlisted_release");
+        using var other = await Api.Register(app, "unlisted_other");
+        using var anonymous = app.CreateClient();
+        var id = (await Api.CreateSoftware(owner, "已下架安装包")).GetProperty("id").GetString()!;
+        using (var published = await Publish(owner, id, "1.0.0")) await Api.Expect(published, HttpStatusCode.Created);
+        using var history = await owner.GetAsync($"{Prefix}/software/{id}/releases");
+        var url = (await Api.Json(history)).GetProperty("items")[0].GetProperty("downloadUrl").GetString()!;
+        using (var scope = app.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+            var softwareId = Guid.Parse(id);
+            var software = await db.Software.SingleAsync(x => x.Id == softwareId);
+            software.IsListed = false;
+            await db.SaveChangesAsync();
+        }
+        using (var market = await anonymous.GetAsync($"{Prefix}/market"))
+        {
+            await Api.Expect(market, HttpStatusCode.OK);
+            Assert.Empty((await Api.Json(market)).GetProperty("items").EnumerateArray());
+        }
+        using (var hidden = await anonymous.GetAsync(url)) await Api.Expect(hidden, HttpStatusCode.NotFound);
+        using (var hidden = await other.GetAsync(url)) await Api.Expect(hidden, HttpStatusCode.NotFound);
+        using var ownDownload = await owner.GetAsync(url);
+        await Api.Expect(ownDownload, HttpStatusCode.OK);
+        Assert.Equal("test package", await ownDownload.Content.ReadAsStringAsync());
     }
 
     [Theory]

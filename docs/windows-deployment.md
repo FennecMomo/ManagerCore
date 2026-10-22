@@ -1,16 +1,16 @@
 # Windows 部署、升级与恢复
 
-ManagerCore 0.3.0 提供 Windows x64 自包含包和 Windows PowerShell 5.1 脚本。固定服务名为 `ManagerCore`，固定程序目录 `%ProgramFiles%\ManagerCore`，默认数据目录 `%ProgramData%\ManagerCore`，默认端口 `5088`。服务使用 `NT AUTHORITY\LocalService`，延迟自动启动；入站防火墙仅允许 Private 网络的 LocalSubnet 来源。实际服务注册、ACL、防火墙和重启效果必须在管理员环境验收。
+ManagerCore 0.4.0 提供 Windows x64 自包含包和 Windows PowerShell 5.1 脚本。固定服务名为 `ManagerCore`，固定程序目录 `%ProgramFiles%\ManagerCore`，默认数据目录 `%ProgramData%\ManagerCore`，默认端口 `5088`。服务使用 `NT AUTHORITY\LocalService`，延迟自动启动；入站防火墙仅允许 Private 网络的 LocalSubnet 来源。实际服务注册、ACL、防火墙和重启效果必须在管理员环境验收。
 
 ## 发布包
 
 在源代码目录执行：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1 -Version 0.3.0
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1 -Version 0.4.0
 ```
 
-输出目录 `dist\ManagerCore-win-x64`，ZIP 为 `dist\ManagerCore-0.3.0-win-x64.zip`。包内 `ManagerCore.package.json` 记录产品名、版本、全部文件大小和 SHA-256。安装脚本逐项校验，拒绝包内未列出的文件、越界路径和重解析点。发布脚本覆盖旧输出前也校验包标记；无标记的非空输出需要人工检查后另行移动，不能盲删。
+输出目录 `dist\ManagerCore-win-x64`，ZIP 为 `dist\ManagerCore-0.4.0-win-x64.zip`。包内 `ManagerCore.package.json` 记录产品名、版本、全部文件大小和 SHA-256。安装脚本逐项校验，拒绝包内未列出的文件、越界路径和重解析点。发布脚本覆盖旧输出前也校验包标记；无标记的非空输出需要人工检查后另行移动，不能盲删。
 
 ## 安装或升级
 
@@ -78,6 +78,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\Program Files\ManagerCor
 
 卸载仅停止/注销 `ManagerCore` 服务并删除属于此程序的防火墙规则，保留程序目录、数据和备份，输出 `SERVICE_REMOVED_DATA_PRESERVED`。服务仍处于待删除状态时报告失败，需关闭服务管理器等占用句柄后重新核对；不会递归删除用户资料。
 
-发布时检测原输出目录中的运行进程；运行中会在删除文件之前退出。可加 `-SideBySide` 在 `dist/ManagerCore-0.3.0-win-x64` 生成独立候选包。升级时自动应用缺失迁移（0.2.0 增加 Releases 表），原软件、账号及反馈保留；安装包在数据目录 packages 下，随整个数据目录一起备份。
+发布时检测原输出目录中的运行进程；运行中会在删除文件之前退出。可加 `-SideBySide` 在 `dist/ManagerCore-0.4.0-win-x64` 生成独立候选包。升级时自动应用缺失迁移（0.2.0 增加 Releases 表），原软件、账号及反馈保留；安装包在数据目录 packages 下，随整个数据目录一起备份。
 
 0.3.0 会自动迁移 Software 的稳定标识、接入模式和市场可见标记，以及 Feedback 的来源。保留历史软件市场可见、旧客户端接入和反馈回执。升级前备份整个数据目录；本次迁移不能通过只回退 EXE 来撤销。
+
+0.4.0 服务安装默认同时开放5088和80（均仅Private/LocalSubnet），安装脚本支持 `-HttpPort 0` 禁用80；对应启动参数 `--http-port 0`。默认主机名 root.internal 由独立的 Configure-LocalAccess.ps1 配置，详见 local-access.md。hosts/DNS 修改、服务注册及防火墙仍需管理员权限。

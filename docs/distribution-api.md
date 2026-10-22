@@ -1,25 +1,25 @@
-# 应用市场与软件分发（0.2.0）
+# 应用市场与软件分发（0.4.0）
 
-登录后第一个导航为应用市场，展示所有账号市场可见的软件名称、简介、发布者和最新版本。尚无安装包的应用显示“暂无安装包”。软件管理、反馈和版本发布管理仍只允许所属发布者操作。
+默认首页为公开应用目录，展示所有账号市场可见的软件名称、简介、发布者和最新版本。尚无安装包的应用显示“暂无安装包”。软件管理、反馈和版本发布管理通过目录右上角“发布应用”进入，登录后仍只允许所属发布者操作。
 
 ## 发布与下载
 
 1. 在“我的软件”登记软件。
 2. 在“软件分发”选择软件，填写版本号并选择安装包，点击“上传并发布”。上传完成后自动出现在市场。
-3. 其他账号登录后在市场点击“下载”。历史版本可由发布者在分发页下载。
+3. 访客无需登录，在目录点击“下载”。历史版本可由发布者在分发页下载。
 
 每次上传一个安装包，支持 EXE、MSI、MSIX、MSIXBundle、ZIP、7Z，非空且不超过 1 GiB。版本使用三段或四段非负数字，例如 `1.2.0`、`1.2.0.3`，各段最多 9 位；前三段前导零和末尾第四段零会规范化（`01.2.0.0` 等同 `1.2.0`）。同一软件同一版本禁止覆盖，重复返回 409。不同软件允许相同版本。市场采用数字最大的版本，后上传的旧版本不会取代新版本。
 
 ## HTTP 接口
 
-所有分发接口要求登录会话 Cookie。发布接口还需 `X-CSRF-Token`，通过 `GET /api/v1/account/csrf` 获取。
+目录与已上架安装包下载允许匿名访问；历史列表及发布接口要求登录会话 Cookie。发布接口还需 `X-CSRF-Token`，通过 `GET /api/v1/account/csrf` 获取。
 
 | 接口 | 结果与权限 |
 | --- | --- |
-| `GET /api/v1/distribution/market` | 所有登录用户可读，返回 `{items:[{id,name,description,publisher,release}]}`；release 可为 null |
+| `GET /api/v1/distribution/market` | 所有访客可读，返回 `{items:[{id,name,description,publisher,release}]}`；release 可为 null |
 | `GET /api/v1/distribution/software/{softwareId}/releases` | 仅所属发布者，返回按版本递减的 `{items:[release]}`，他人的软件统一 404 |
 | `POST /api/v1/distribution/software/{softwareId}/releases` | 仅所属发布者，multipart 第一项 version 文本，第二项 package 文件；成功 201，返回 id/version/size/sha256 |
-| `GET /api/v1/distribution/releases/{releaseId}/download` | 所有登录用户可下载已发布安装包；支持 Range、ETag 和原文件名 |
+| `GET /api/v1/distribution/releases/{releaseId}/download` | 所有访客可下载已上架软件的安装包；未上架软件包仅所有者可下载，其他情况404；支持 Range、ETag 和原文件名 |
 
 release 包含 `id,softwareId,version,fileName,size,sha256,publishedUtc,downloadUrl`，时间为 UTC。不存在的安装包返回 404，非法格式或空文件 400，超大请求 413，非 multipart 415。能力接口 `GET /api/v1/capabilities` 的 distribution 为 true。
 

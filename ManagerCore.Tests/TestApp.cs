@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.Extensions.Configuration;
 using Xunit;
 
@@ -32,6 +33,9 @@ internal sealed class TestApp : IDisposable
         BaseAddress = new Uri("http://localhost")
     });
 
+    public HttpClient CreateClient(CookieContainer cookies) => Factory.CreateDefaultClient(
+        new Uri("http://localhost"), new CookieContainerHandler(cookies));
+
     public void Dispose()
     {
         Factory.Dispose();
@@ -58,7 +62,8 @@ internal sealed class ApplicationFactory(string dataDirectory, bool useDefaultRa
             {
                 ["ManagerCore:DataDirectory"] = dataDirectory,
                 ["ManagerCore:ListenAddress"] = "127.0.0.1",
-                ["ManagerCore:Port"] = "5088"
+                ["ManagerCore:Port"] = "5088",
+                ["ManagerCore:HttpPort"] = "0"
             };
             if (!useDefaultRateLimits)
             {
