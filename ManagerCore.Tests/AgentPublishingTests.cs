@@ -5,6 +5,8 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using ManagerCore.Server.Platform;
 using Xunit;
 
 namespace ManagerCore.Tests;
@@ -59,12 +61,19 @@ public sealed class AgentPublishingTests
         Assert.Equal(JsonValueKind.Null, prompt.GetProperty("expiresUtc").ValueKind);
         Assert.Equal(ApiBase, prompt.GetProperty("apiBase").GetString());
         Assert.Equal(SkillPath, prompt.GetProperty("skillPath").GetString());
+        Assert.Equal("/api/v1/browser/skills", prompt.GetProperty("manifestPath").GetString());
         using var skill = await anonymous.GetAsync(SkillPath);
         await Api.Expect(skill, HttpStatusCode.OK);
         Assert.Equal("text/markdown", skill.Content.Headers.ContentType?.MediaType);
         var markdown = await skill.Content.ReadAsStringAsync();
         Assert.Contains("managercore-publish", markdown);
         Assert.DoesNotContain(token, markdown);
+        var frontmatter = Regex.Match(markdown.TrimStart('\uFEFF'), @"\A---\r?\n(?<yaml>[\s\S]*?)\r?\n---(?:\r?\n|\z)");
+        Assert.True(frontmatter.Success, "Skill 必须提供 YAML frontmatter。");
+        var metadataVersion = Regex.Match(frontmatter.Groups["yaml"].Value, "(?m)^metadata:\\r?\\n  version: \"(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)\"\\r?$");
+        Assert.True(metadataVersion.Success, "Skill metadata.version 必须是独立版本源。");
+        var skillVersion = metadataVersion.Groups["version"].Value;
+        Assert.Equal(skillVersion, prompt.GetProperty("skillVersion").GetString());
         using var bundle = await anonymous.GetAsync(DownloadPath);
         await Api.Expect(bundle, HttpStatusCode.OK);
         Assert.Equal("application/zip", bundle.Content.Headers.ContentType?.MediaType);
@@ -72,9 +81,14 @@ public sealed class AgentPublishingTests
         using var zip = new ZipArchive(new MemoryStream(bytes));
         Assert.Equal(new[] { "managercore-publish/SKILL.md", "managercore-publish/references/api.md", "managercore-publish/scripts/publish.py" },
             zip.Entries.Select(entry => entry.FullName).Order(StringComparer.Ordinal).ToArray());
+        var fileHashes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var entry in zip.Entries)
         {
-            using var text = new StreamReader(entry.Open());
+            using var entryBytes = new MemoryStream();
+            await using (var source = entry.Open()) await source.CopyToAsync(entryBytes);
+            fileHashes.Add(entry.FullName["managercore-publish/".Length..], Convert.ToHexString(SHA256.HashData(entryBytes.ToArray())).ToLowerInvariant());
+            entryBytes.Position = 0;
+            using var text = new StreamReader(entryBytes);
             var content = await text.ReadToEndAsync();
             Assert.DoesNotContain(token, content);
             if (entry.FullName.EndsWith("/SKILL.md", StringComparison.Ordinal)) Assert.Equal(markdown, content);
@@ -82,6 +96,11 @@ public sealed class AgentPublishingTests
         using var catalog = await anonymous.GetAsync("/api/v1/browser/skills");
         await Api.Expect(catalog, HttpStatusCode.OK);
         var item = Assert.Single((await Api.Json(catalog)).GetProperty("items").EnumerateArray());
+        Assert.Equal(skillVersion, item.GetProperty("version").GetString());
+        Assert.Equal(ServerVersion.Current, item.GetProperty("serverVersion").GetString());
+        var advertisedHashes = item.GetProperty("fileHashes").EnumerateObject().ToArray();
+        Assert.Equal(fileHashes.Count, advertisedHashes.Length);
+        foreach (var advertised in advertisedHashes) Assert.Equal(fileHashes[advertised.Name], advertised.Value.GetString());
         Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), item.GetProperty("sha256").GetString());
     }
 

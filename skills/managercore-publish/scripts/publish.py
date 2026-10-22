@@ -22,7 +22,9 @@ MAX_JSON = 4 * 1024 * 1024
 CHUNK = 256 * 1024
 BASE = "/api/v1/agent/publish/software"
 EXTENSIONS = {".exe", ".msi", ".msix", ".msixbundle", ".zip", ".7z"}
-DEFAULT_CONNECTION = Path(__file__).resolve().parents[1] / "connection.json"
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+SKILL_FILES = ("SKILL.md", "scripts/publish.py", "references/api.md")
+DEFAULT_CONNECTION = SKILL_ROOT / "connection.json"
 
 
 class PublishError(Exception):
@@ -221,6 +223,104 @@ def items(response):
     return result
 
 
+def skill_version(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9}){2}", value):
+        raise PublishError("Skill version must contain three numeric components.")
+    return tuple(int(part) for part in value.split("."))
+
+
+def local_skill_version():
+    """Read only the small metadata.version frontmatter shape; no YAML dependency."""
+    try:
+        lines = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        return None
+    if not lines or lines[0] != "---":
+        return None
+    in_metadata = False
+    version = None
+    for line in lines[1:]:
+        if line == "---":
+            return version
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            in_metadata = line.rstrip() == "metadata:"
+        elif in_metadata and line.startswith("  version:"):
+            value = line[len("  version:"):].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            try:
+                skill_version(value)
+            except PublishError:
+                return None
+            if version is not None:
+                return None
+            version = value
+    return None
+
+
+def check_update(args):
+    result = {"localVersion": None, "remoteVersion": None, "status": "update_check_failed",
+              "needsUpdate": None, "downloadUrl": None, "reasons": []}
+    try:
+        result["localVersion"] = local_skill_version()
+        if args.server:
+            server = http_url(args.server)
+        else:
+            try:
+                config = json.loads(args.connection.expanduser().resolve().read_text(encoding="utf-8-sig"))
+                server = http_url(config["server"])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                raise PublishError("Choose check-update --server URL or save a server in connection.json.") from None
+        parsed = urlsplit(http_url(urljoin(server, "/api/v1/browser/skills")))
+        kind = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+        connection = kind(parsed.hostname, parsed.port, timeout=15)
+        try:
+            # The public manifest never carries the publisher's Bearer token.
+            connection.request("GET", parsed.path + ("?" + parsed.query if parsed.query else ""), headers={"Accept": "application/json"})
+            response = Connection.read_json(connection.getresponse())
+        except (OSError, http.client.HTTPException):
+            raise TransportError("The update manifest could not be reached or read; the local Skill version is unconfirmed.") from None
+        finally:
+            connection.close()
+        matches = [item for item in items(response) if item.get("name") == "managercore-publish"]
+        if len(matches) != 1:
+            raise PublishError("The manifest must contain one managercore-publish entry.")
+        remote = matches[0]
+        remote_version = skill_version(remote.get("version"))
+        hashes = remote.get("fileHashes")
+        if not isinstance(hashes, dict) or any(not isinstance(hashes.get(name), str) or not re.fullmatch(r"[0-9a-fA-F]{64}", hashes[name]) for name in SKILL_FILES):
+            raise PublishError("The manifest is missing valid SHA-256 values for the three Skill files.")
+        archive_hash = remote.get("sha256")
+        if not isinstance(archive_hash, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", archive_hash):
+            raise PublishError("The manifest ZIP SHA-256 is invalid.")
+        if not isinstance(remote.get("downloadPath"), str) or not remote["downloadPath"]:
+            raise PublishError("The manifest downloadPath is missing.")
+        result.update(remoteVersion=remote["version"], downloadUrl=http_url(urljoin(server, remote["downloadPath"])),
+                      sha256=archive_hash.lower(), fileHashes={name: hashes[name].lower() for name in SKILL_FILES})
+        local_version = skill_version(result["localVersion"]) if result["localVersion"] is not None else None
+        if local_version is not None and local_version > remote_version:
+            result.update(status="local_newer", needsUpdate=False, reasons=["local_version_newer; keep the installed Skill without downgrading"])
+            return result
+        reasons = []
+        if local_version is None:
+            reasons.append("local_version_missing_or_invalid")
+        elif local_version < remote_version:
+            reasons.append("local_version_older")
+        for name in SKILL_FILES:
+            path = SKILL_ROOT / name
+            if not path.is_file():
+                reasons.append("local_file_missing: " + name)
+            elif local_version == remote_version and hashlib.sha256(path.read_bytes()).hexdigest() != hashes[name].lower():
+                reasons.append("local_file_hash_mismatch: " + name)
+        result.update(status="update_available" if reasons else "up_to_date", needsUpdate=bool(reasons), reasons=reasons)
+    except (PublishError, OSError, ValueError, UnicodeError) as error:
+        message = str(error) if isinstance(error, PublishError) else "Local Skill or connection data could not be read; the update check is incomplete."
+        result.update(status="update_check_failed", needsUpdate=None, reasons=[message])
+    return result
+
+
 def software_view(item):
     result = {key: item[key] for key in ("id", "name", "description", "softwareKey", "acceptsFeedback", "isListed", "createdUtc", "updatedUtc") if key in item}
     result["id"] = identifier(item.get("id"))
@@ -387,6 +487,8 @@ def main():
     parser = argparse.ArgumentParser(description="Publish packages or application links using your installed ManagerCore connection.")
     parser.add_argument("--connection", "--session", dest="connection", default=DEFAULT_CONNECTION, type=Path, help="Connection JSON; defaults to connection.json beside SKILL.md")
     commands = parser.add_subparsers(dest="command", required=True)
+    update = commands.add_parser("check-update", help="Anonymously compare the installed Skill version/files with the server manifest")
+    update.add_argument("--server", help="Manifest server for first installation; otherwise use connection.json's server")
     listing = commands.add_parser("list", help="List owned software, or releases for one software")
     listing.add_argument("--software-id")
     create = commands.add_parser("create", help="Create/reuse software using a stable owner-scoped key")
@@ -403,6 +505,10 @@ def main():
     link.add_argument("--version", required=True)
     link.add_argument("--url", required=True)
     args = parser.parse_args()
+    if args.command == "check-update":
+        result = check_update(args)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 1 if result["status"] == "update_check_failed" else 0
     session = None
     try:
         session = Connection(args.connection.expanduser().resolve())

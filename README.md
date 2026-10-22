@@ -1,4 +1,4 @@
-# ManagerCore 0.7.0
+# ManagerCore 0.7.1
 
 ManagerCore 是面向多个软件发布者的管理平台。账号、软件归属、导航和持久存储组成主框架，反馈是主框架中的一个模块。发布者通过网页注册、登录、登记软件，查看和处理自己软件收到的反馈；管理操作及反馈数据按账号隔离，目录应用资料与已上架安装包无需登录即可浏览和下载。
 
@@ -22,7 +22,7 @@ dotnet run --project .\ManagerCore.Server -- --data-dir "$env:LOCALAPPDATA\Manag
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1
 ```
 
-输出为 `dist\ManagerCore-win-x64` 和 `dist\ManagerCore-0.7.0-win-x64.zip`，包含 SHA-256 文件清单。安装和升级脚本需要管理员权限；本仓库的脚本和本机测试不表示已完成 Windows 服务、防火墙、重启或第二台电脑的现场验收。参见 [Windows 部署说明](docs/windows-deployment.md) 和 [验收清单](docs/acceptance.md)。
+输出为 `dist\ManagerCore-win-x64` 和 `dist\ManagerCore-0.7.1-win-x64.zip`，包含 SHA-256 文件清单。安装和升级脚本需要管理员权限；本仓库的脚本和本机测试不表示已完成 Windows 服务、防火墙、重启或第二台电脑的现场验收。参见 [Windows 部署说明](docs/windows-deployment.md) 和 [验收清单](docs/acceptance.md)。
 
 通用协议、错误码和凭证持久化要求见 [反馈 API](docs/feedback-api.md)。客户端示例用法见 [接入示例](examples/FeedbackClient/README.md)。
 
@@ -59,3 +59,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1
 支持PNG、JPEG、GIF、WebP头像，单张最多5 MiB。头像和资料保存在SQLite数据库中，沿用整个持久数据目录的备份和恢复。联系方式仅通过当前账号资料接口读取，市场提供发布者显示名称与头像。修改资料不影响软件归属、登录密码或已安装Agent的长期连接。
 
 接口详见 [开发者资料API](docs/developer-profile.md)。
+
+
+发布Skill使用独立的`metadata.version`，安装提示会先检查本机已有版本。Skill通过`check-update`比较服务端版本及三个维护文件的SHA-256：旧版、缺文件或同版本内容变化时更新，同版一致复用，本地较新不降级。更新保留`connection.json`和其他本地文件；服务端程序版本与Skill版本分别声明。详见 [Agent发布说明](docs/agent-publishing.md)。

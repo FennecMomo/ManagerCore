@@ -16,14 +16,20 @@ public static class AgentPublishingModule
     public static IServiceCollection AddAgentPublishing(this IServiceCollection services) => services.AddSingleton<AgentPublishSessions>();
     public static void MapAgentPublishing(this WebApplication app)
     {
-        app.MapGet("/api/v1/browser/skills", () => Results.Ok(new { items = new[] { new { name = AgentSkillAssets.Name, version = ServerVersion.Current, skillPath = AgentSkillAssets.SkillPath, downloadPath = AgentSkillAssets.DownloadPath, sha256 = AgentSkillAssets.BundleSha256 } } })).AllowAnonymous();
+        app.MapGet(AgentSkillAssets.ManifestPath, () => Results.Ok(new { items = new[] { new
+        {
+            name = AgentSkillAssets.Name, version = AgentSkillAssets.Version, serverVersion = ServerVersion.Current,
+            skillPath = AgentSkillAssets.SkillPath, downloadPath = AgentSkillAssets.DownloadPath,
+            sha256 = AgentSkillAssets.BundleSha256, fileHashes = AgentSkillAssets.FileHashes
+        } } })).AllowAnonymous();
         app.MapGet(AgentSkillAssets.SkillPath, () => Results.File(AgentSkillAssets.Read("ManagerCore.AgentSkill.SKILL.md"), "text/markdown; charset=utf-8", "SKILL.md")).AllowAnonymous();
         app.MapGet(AgentSkillAssets.DownloadPath, () => Results.File(AgentSkillAssets.Bundle.Value, "application/zip", AgentSkillAssets.Name + ".zip")).AllowAnonymous();
         app.MapPost("/api/v1/browser/agent-publish/prompt", async (HttpContext http, PlatformDbContext db, AgentPublishSessions sessions) =>
         {
             var owner = await db.Users.AsNoTracking().SingleAsync(x => x.Id == http.User.OwnerId());
             var connectionToken = sessions.Create(owner);
-            return Results.Ok(new { token = connectionToken, expiresUtc = (string?)null, skillName = AgentSkillAssets.Name,
+            return Results.Ok(new { token = connectionToken, expiresUtc = (string?)null, skillName = AgentSkillAssets.Name, skillVersion = AgentSkillAssets.Version,
+                manifestPath = (http.Request.PathBase.Value ?? "") + AgentSkillAssets.ManifestPath,
                 skillPath = (http.Request.PathBase.Value ?? "") + AgentSkillAssets.SkillPath, downloadPath = (http.Request.PathBase.Value ?? "") + AgentSkillAssets.DownloadPath,
                 apiBase = (http.Request.PathBase.Value ?? "") + ApiBase });
         }).RequireAuthorization();

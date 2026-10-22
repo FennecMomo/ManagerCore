@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.7.0', [switch]$SideBySide)
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.7.1', [switch]$SideBySide)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Deployment.Common.ps1')

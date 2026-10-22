@@ -217,9 +217,9 @@ function siteUrl(path) {
   return url.href;
 }
 function buildAgentPrompt(data) {
-  if (typeof data?.token !== 'string' || !data.token || data.skillName !== 'managercore-publish') throw new Error('发布连接资料不完整，请重试。');
-  const skill = siteUrl(data.skillPath), download = siteUrl(data.downloadPath), apiBase = siteUrl(data.apiBase);
-  return `请为当前 Agent 安装 ManagerCore 发布 Skill，一次安装，以后直接调用。\n\n1. GET 下载 Skill ZIP：\n${download}\n解包并阅读 SKILL.md。也可从这里查看技能说明：\n${skill}\nSkill 名称：${data.skillName}。遵从当前 Agent 已有的安装规则，安装到用户级 skills 目录；Codex 使用 CODEX_HOME/skills，未设置时使用 ~/.codex/skills，其他工具使用各自的用户级 skills 路径。\n\n2. 在安装好的 ${data.skillName} Skill 目录中创建并持久保存 connection.json，内容如下：\n${JSON.stringify({ server: location.origin, token: data.token }, null, 2)}\n\n此连接长期有效，代表我在本站登录的发布者身份，用于管理归属于此账号的软件。后续每次调用都读取这个 connection.json，无需临时会话文件，也无需回网页反复复制提示词。本站 Agent 发布 API：\n${apiBase}\n按 Skill 使用 Authorization: Bearer <token> 调用，无需我的 Cookie 或账号密码。\n\n3. 完成后告诉我 Skill 已安装并可复用。以后我说“上传这个项目”或“发布这个访问地址”时，直接调用已安装的 Skill，识别现有软件、版本、安装包或访问地址并完成发布；必要信息缺失时再问我。\n\n发布后返回软件、版本和完整访问或下载链接；安装包同时核对大小与 SHA-256 摘要。`;
+  if (typeof data?.token !== 'string' || !data.token || data.skillName !== 'managercore-publish' || typeof data.skillVersion !== 'string' || !data.skillVersion) throw new Error('发布连接资料不完整，请重试。');
+  const skill = siteUrl(data.skillPath), download = siteUrl(data.downloadPath), apiBase = siteUrl(data.apiBase), manifest = siteUrl(data.manifestPath);
+  return `请为当前 Agent 准备 ManagerCore 发布 Skill。已有安装先检查，按需更新或直接复用，不重复安装。\n\n1. 先定位当前 Agent 用户级 skills 目录中的 ${data.skillName}。遵从已有安装规则：Codex 使用 CODEX_HOME/skills，未设置时使用 ~/.codex/skills，其他工具使用各自的用户级 skills 路径。读取本地 SKILL.md 的 metadata.version；没有版本时视为旧版。\n\n2. GET 本站 Skill manifest：\n${manifest}\n在 items 中按 name=${data.skillName} 选择条目，查看 version 和 fileHashes。本次提示的参考版本为 ${data.skillVersion}，以当次 manifest 返回为准。没有本地 Skill 时安装；远端版本更高、维护文件缺失，或同版本文件 SHA-256 与 fileHashes 不一致时更新；同版本且文件一致时直接复用；本地版本较新时不降级。\n\n需要安装或更新时，GET 下载 Skill ZIP：\n${download}\n解包并阅读 SKILL.md，也可查看：\n${skill}\n只维护 SKILL.md、scripts/publish.py、references/api.md 三个文件，按 manifest 校验文件哈希；保留已有 connection.json 及其他本地文件。\n\n3. 现有连接保留。首次没有配置时，才在安装好的 Skill 目录中创建并持久保存 connection.json：\n${JSON.stringify({ server: location.origin, token: data.token }, null, 2)}\n如果已有 connection.server 与当前站点 ${location.origin} 不同，先明确本次连接目标，按我的意图处理，不要静默覆盖。此连接长期有效，代表我在本站登录的发布者身份，用于管理归属于此账号的软件。后续每次调用读取这个 connection.json，无需临时会话文件，也无需回网页反复复制提示词。本站 Agent 发布 API：\n${apiBase}\n按 Skill 使用 Authorization: Bearer <token> 调用，无需我的 Cookie 或账号密码。\n\n4. 后续使用前，先通过 helper 的 check-update 检查版本和文件，由 Agent 根据结果应用更新；helper 不自行替换正在运行的文件。完成后告诉我 Skill 已就绪，以及本次安装、更新或复用的结果。\n\n以后我说“上传这个项目”或“发布这个访问地址”时，直接调用已安装的 Skill，识别现有软件、版本、安装包或访问地址并完成发布；必要信息缺失时再问我。发布后返回软件、版本和完整访问或下载链接；安装包同时核对大小与 SHA-256 摘要。`;
 }
 async function copyAgentPrompt() {
   const text = $('agentPromptText').value;
@@ -227,7 +227,7 @@ async function copyAgentPrompt() {
   const copied = await copyText(text, $('agentPromptCopy'));
   if ($('agentPublishDialog').open) {
     $('agentPromptStatus').classList.toggle('copy-failed', !copied);
-    $('agentPromptStatus').textContent = copied ? '安装提示词已复制。粘贴给 Agent 安装一次，以后直接说“上传这个项目”或“发布这个访问地址”。' : '自动复制未完成。请在下方选中完整安装提示词手动复制，或点击“复制安装提示词”重试。';
+    $('agentPromptStatus').textContent = copied ? '安装提示词已复制。Agent 会先检查已有 Skill，按需更新或直接复用，以后可直接发布。' : '自动复制未完成。请在下方选中完整安装提示词手动复制，或点击“复制安装提示词”重试。';
     if (!copied) { $('agentPromptText').focus(); $('agentPromptText').select(); }
   }
   return copied;
@@ -241,7 +241,7 @@ async function generateAgentPrompt() {
     const data = await api('/api/v1/browser/agent-publish/prompt', { method: 'POST' });
     if (ticket !== state.agentPromptTicket || !dialog.open || state.user?.id !== userId) return;
     $('agentPromptText').value = buildAgentPrompt(data); $('agentPromptField').hidden = false;
-    $('agentPromptConnection').textContent = '安装后的 Skill 将保存本站连接，可长期复用。'; $('agentPromptConnection').hidden = false;
+    $('agentPromptConnection').textContent = '已有 Skill 和连接会保留，仅在需要时安装或更新，可长期复用。'; $('agentPromptConnection').hidden = false;
     $('agentPromptCopy').disabled = false; $('agentPromptRetry').disabled = false;
     $('agentPromptStatus').textContent = '提示词已生成，正在尝试复制…';
     await copyAgentPrompt();

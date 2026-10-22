@@ -1,6 +1,18 @@
-# ManagerCore 0.7.0 验收边界
+# ManagerCore 0.7.1 验收边界
 
 自动化检查和隔离本机浏览器验证能够证明本地构建与协议行为。Windows 服务、防火墙、LocalService 权限、重启启动，以及第二台局域网设备的访问属于额外环境验收；除非记录实际执行结果，不标记为完成。
+
+## 0.7.1 Skill版本与更新检查（2026-10-22）
+
+- Skill使用独立版本1.1.0，唯一来源为SKILL.md frontmatter的metadata.version；公开清单version返回Skill版本，serverVersion另声明主程序版本，附三个维护文件的fileHashes及原ZIP sha256。安装提示包含manifestPath与参考skillVersion。
+- 已安装时先检查本地metadata和文件哈希：旧版/缺版本/缺文件/同版本漂移需要更新，相同则复用，本地较新版不降级；仅覆盖三个维护文件，保留connection.json和其他本地文件。使用前由Agent调用check-update，命令只检查、不自行替换文件；站点不可达返回update_check_failed，不假称最新版，也不强制阻断原发布流程。
+
+- 全量Release126/126与前端DOM35/35通过，零失败零跳过，编译零警告错误。Skill quick_validate和Python compile通过，独立资源CLI/mock30/30通过（35次CLI、38次本机HTTP），含不更新时复用、版本/哈希判定、连接和自定义文件保留，以及清单失败不阻断原发布命令。
+
+- 0.7.1自包含EXE在5098隔离资料实际运行，从真实公开API下载Skill后运行9项CLI检查：最新、旧无版本、旧版本、同版哈希漂移、缺文件、本地较新、三文件覆盖后配置/自定义文件保留、离线明确失败、无连接token的首次检查，全部通过。Skill版本1.1.0和serverVersion0.7.1分开核对，ZIP与逐文件摘要一致；验收进程已停止，部署文件9项检查通过。
+
+- 已完整备份0.7.0至`.local/backups/before-0.7.1-20261022-132707`，实际覆盖原目录并启动0.7.1，PID44432，监听80/5088。数据库15表逐行及原密钥摘要与备份一致，无迁移/生产演示数据写入；root.internal真实清单返回Skill1.1.0/server0.7.1，ZIP及三文件与源码一致。
+- 按新规则检查本机已有用户级Skill（原无版本），从真实API更新为1.1.0，只覆盖三个维护文件；旧文件已备份，connection.json逐字节保持不变。使用这份已安装Skill默认连接执行check-update，实际返回up_to_date，未重新复制/替换发布凭据。
 
 ## 0.7.0 开发者个人资料（2026-10-22）
 

@@ -17,7 +17,7 @@ function promptData() {
     token: 'unit-test-agent-publish-token', expiresUtc: null,
     skillPath: '/api/v1/browser/skills/managercore-publish/SKILL.md',
     downloadPath: '/api/v1/browser/skills/managercore-publish/download',
-    apiBase: '/api/v1/agent/publish', skillName: 'managercore-publish'
+    apiBase: '/api/v1/agent/publish', skillName: 'managercore-publish', skillVersion: '1.1.0', manifestPath: '/api/v1/browser/skills'
   };
 }
 const software = {
@@ -285,7 +285,7 @@ test('安装Skill即时打开窗口，生成长期连接的完整安装提示词
     await until(() => f.count(promptPath) === 1, 'prompt POST'); pending.resolve(json(data)); await waitPrompt(f);
     await until(() => f.copies.length === 1, 'automatic clipboard copy');
     const text = f.get('agentPromptText').value;
-    for (const path of [data.skillPath, data.downloadPath, data.apiBase]) assert.ok(text.includes(`http://managercore.test${path}`));
+    for (const path of [data.skillPath, data.downloadPath, data.apiBase, data.manifestPath]) assert.ok(text.includes(`http://managercore.test${path}`));
     assert.ok(text.includes(JSON.stringify({ server: 'http://managercore.test', token: data.token }, null, 2)));
     assert.match(text, /GET 下载 Skill ZIP/); assert.match(text, /解包并阅读/); assert.match(text, /用户级 skills 目录/);
     assert.match(text, /CODEX_HOME\/skills/); assert.match(text, /~\/\.codex\/skills/); assert.match(text, /持久保存 connection\.json/);
@@ -307,6 +307,22 @@ test('HTTP无Clipboard API时尝试execCommand兼容复制', async () => {
     assert.equal(f.fallbackCopies[0], f.get('agentPromptText').value);
     assert.match(f.get('agentPromptStatus').textContent, /已复制/);
     assert.equal(f.get('agentPublishDialog').querySelector('.copy-fallback'), null, 'temporary copying field is removed');
+  } finally { await f.close(); }
+});
+
+test('安装提示比较本地与manifest，按需更新复用并保留已有连接', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f); clickAgentPrompt(f); await waitPrompt(f);
+    const text = f.get('agentPromptText').value;
+    assert.match(text, /先定位当前 Agent 用户级 skills 目录/); assert.match(text, /metadata\.version/); assert.match(text, /没有版本时视为旧版/);
+    assert.match(text, /http:\/\/managercore\.test\/api\/v1\/browser\/skills/); assert.match(text, /name=managercore-publish/); assert.match(text, /参考版本为 1\.1\.0/); assert.match(text, /version 和 fileHashes/);
+    assert.match(text, /没有本地 Skill 时安装/); assert.match(text, /远端版本更高、维护文件缺失/); assert.match(text, /同版本文件 SHA-256 与 fileHashes 不一致时更新/);
+    assert.match(text, /同版本且文件一致时直接复用/); assert.match(text, /本地版本较新时不降级/); assert.match(text, /不重复安装/);
+    assert.match(text, /只维护 SKILL\.md、scripts\/publish\.py、references\/api\.md 三个文件/); assert.match(text, /保留已有 connection\.json 及其他本地文件/);
+    assert.match(text, /现有连接保留。首次没有配置时/); assert.match(text, /已有 connection\.server.*不同，先明确本次连接目标/); assert.match(text, /不要静默覆盖/);
+    assert.match(text, /helper 的 check-update/); assert.match(text, /由 Agent 根据结果应用更新/); assert.match(text, /helper 不自行替换正在运行的文件/);
+    assert.ok(text.indexOf('先定位') < text.indexOf('GET 下载 Skill ZIP'), 'local installation is checked before downloading');
   } finally { await f.close(); }
 });
 
