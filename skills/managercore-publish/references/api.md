@@ -22,6 +22,9 @@ python scripts/publish.py create --software-key com.example.myapp --name "My App
 python scripts/publish.py list --software-id SOFTWARE_UUID
 python scripts/publish.py publish --software-id SOFTWARE_UUID --version 1.2.0 --package /absolute/path/MyApp.zip --verify-download
 python scripts/publish.py publish --software-id SOFTWARE_UUID --version 1.2.0 --package /absolute/path/MyApp.zip --delta-from 1.1.0
+python scripts/publish.py publish --software-id SOFTWARE_UUID --version 1.2.0 --package /absolute/path/MyApp.zip --website-url http://192.168.1.50:8080/
+python scripts/publish.py website SOFTWARE_UUID --url http://192.168.1.50:8080/
+python scripts/publish.py website SOFTWARE_UUID --clear
 python scripts/publish.py deltas SOFTWARE_UUID
 python scripts/publish.py build-delta SOFTWARE_UUID --from-version 1.1.0 --to-version 1.2.0
 python scripts/publish.py link --software-id SOFTWARE_UUID --version 1.2.0 --url http://intranet:8080
@@ -55,11 +58,12 @@ helper返回 `localVersion,remoteVersion,status,needsUpdate,downloadUrl,reasons`
 | --- | --- |
 | `GET /api/v1/browser/skills` | 匿名Skill版本、下载路径与ZIP/文件摘要清单 |
 | `GET /api/v1/browser/skills/managercore-publish/download` | 匿名下载Skill ZIP；安装或更新前按清单校验 |
-| `GET /api/v1/agent/publish/software` | `{items:[{id,name,description,softwareKey,...}]}` |
+| `GET /api/v1/agent/publish/software` | `{items:[{id,name,description,softwareKey,websiteUrl,...}]}`；`websiteUrl` 为独立网站入口或null |
 | `POST /api/v1/agent/publish/software` | JSON `{softwareKey,name,description?}`；201新建，200复用同一 owner/key，不覆盖资料 |
+| `PUT /api/v1/agent/publish/software/{id}/website` | JSON `{url:"http://192.168.1.50:8080/"}` 更新入口；`{url:null}` 清除；仅所属发布者，不创建版本 |
 | `GET /api/v1/agent/publish/software/{id}/releases` | `{items:[release]}`，仅所属发布者 |
 | `POST /api/v1/agent/publish/software/{id}/releases` | multipart第一项 `version` 文本，第二项 `package` 文件；201返回 `id,version,size,sha256` |
-| `POST /api/v1/agent/publish/software/{id}/links` | JSON `{version,url}`；201返回 `kind=link` 的release |
+| `POST /api/v1/agent/publish/software/{id}/links` | JSON `{version,url}`；201返回 `kind=link` 的release，并同步软件入口 |
 | `GET /api/v1/agent/publish/software/{id}/deltas` | `{items:[delta]}`，查询当前发布者软件的差分生成状态 |
 | `POST /api/v1/agent/publish/software/{id}/deltas` | JSON `{fromVersion,toVersion}`；202排队，200已有ready；失败后可用相同版本对显式重试 |
 | `GET /api/v1/distribution/releases/{id}/download` | 已上架文件匿名下载；访问地址版本跳转到其URL |
@@ -72,7 +76,19 @@ release共有 `id,version,kind,url,downloadUrl,publishedUtc`。`kind=package` �
 
 版本为三段或四段数字，每段最多9位；去前导零，第四段为0时省略，例如 `01.2.0.0` → `1.2.0`。包与访问地址共用软件/版本唯一约束，不能覆盖。
 
-文件支持 `.exe .msi .msix .msixbundle .zip .7z`，非空且最多1 GiB，文件名最多180字且不能含路径或非法文件名字符。访问地址为绝对HTTP(S) URL，允许内网站点和显式端口；只登记地址，不要求 Agent或服务器先探测目标站点。
+文件支持 `.exe .msi .msix .msixbundle .zip .7z`，非空且最多1 GiB，文件名最多180字且不能含路径或非法文件名字符。访问地址为绝对HTTP(S) URL，允许内网IP、域名和显式端口；URL登记本身不探测目标站点，不代表已验证部署可用。
+
+## 网站入口与安装包共存
+
+发布网站服务时，也登记用户可以打开的完整网页链接，例如 `http://192.168.1.50:8080/`。从本次明确的运行监听和实际访问地址取得IP/域名、协议、端口及必要路径，不猜机器IP或端口。`0.0.0.0` 和 `::` 仅为监听地址，helper拒绝将其登记为客户端入口；缺少实际访问地址时再问用户。已有网站发布授权无需重复确认；未部署或未验证可达就分别说明，源码或ZIP上传成功不代表网页入口已发布。
+
+软件 `websiteUrl` 独立于版本，可与完整包同时展示。`website SOFTWARE_ID --url URL` 更新当前网站入口，`--clear` 清除；二者互斥且必须选择一个。此命令不创建版本，不更改安装包或已有历史。`list` 返回 `websiteUrl`，以 `GET /api/v1/agent/publish/software` 中该软件的资料核对结果。市场同时保留最新完整包与独立网站入口。
+
+`publish ... --website-url URL` 在完整包确认后登记网站入口。同版本同字节直接复用安装包，再更新入口，不为补网址虚增版本。返回保留 `outcome,release,delta`，另含 `website`：`status=updated` 表示PUT后GET核对一致，`already_set` 表示当前值已一致而未重复PUT，`recovered` 表示PUT中断或服务端响应不确定后通过GET确认已保存。成功状态包含 `softwareId,websiteUrl`；这些状态只确认资料登记，不承诺目标网站可达。
+
+PUT后会重新GET软件列表核对，不能只凭回执或网络中断假报成功。不确定结果只查询一次，不盲目重发PUT；未确认时明确报错。独立 `website` 命令失败退出码为1；完整包已确认的 `publish` 则保留发布成功，返回 `website.status=update_failed`、`requestedUrl` 和 `reason`。之后可用相同 `website` 命令补做，不重新上传或改版本。旧服务无网站接口时同样如实报告失败，不将缺失字段误当作已清除。
+
+`link` 继续登记带版本的链接，新建成功时由服务端同步软件入口；同版本同URL直接复用，不重发POST，也不擅自覆盖后来独立修改的 `websiteUrl`。如需更新当前入口，明确使用 `website` 或 `--website-url`。
 
 ## 发布和恢复
 

@@ -1,4 +1,4 @@
-# ManagerCore 0.8.0
+# ManagerCore 0.8.1
 
 ManagerCore 是面向多个软件发布者的管理平台。账号、软件归属、导航和持久存储组成主框架，反馈是主框架中的一个模块。发布者通过网页注册、登录、登记软件，查看和处理自己软件收到的反馈；管理操作及反馈数据按账号隔离，目录应用资料与已上架安装包无需登录即可浏览和下载。
 
@@ -22,7 +22,7 @@ dotnet run --project .\ManagerCore.Server -- --data-dir "$env:LOCALAPPDATA\Manag
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1
 ```
 
-输出为 `dist\ManagerCore-win-x64` 和 `dist\ManagerCore-0.8.0-win-x64.zip`，包含 SHA-256 文件清单及客户端更新 SDK。安装和升级脚本需要管理员权限；本仓库的脚本和本机测试不表示已完成 Windows 服务、防火墙、重启或第二台电脑的现场验收。参见 [Windows 部署说明](docs/windows-deployment.md) 和 [验收清单](docs/acceptance.md)。
+输出为 `dist\ManagerCore-win-x64` 和 `dist\ManagerCore-0.8.1-win-x64.zip`，包含 SHA-256 文件清单及客户端更新 SDK。安装和升级脚本需要管理员权限；本仓库的脚本和本机测试不表示已完成 Windows 服务、防火墙、重启或第二台电脑的现场验收。参见 [Windows 部署说明](docs/windows-deployment.md) 和 [验收清单](docs/acceptance.md)。
 
 通用协议、错误码和凭证持久化要求见 [反馈 API](docs/feedback-api.md)。客户端示例用法见 [接入示例](examples/FeedbackClient/README.md)。
 
@@ -37,6 +37,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1
 ## 公开目录与发布工作台
 
 直接打开网站默认显示无需登录的应用目录；右上角“开发者后台”进入原发布工作台。未登录时显示登录/注册，有有效 Cookie 时直接进入开发者后台；管理、反馈和历史接口保持账号隔离。登录 Cookie 保存 30 天，支持浏览器重启后继续使用，退出后清除当前浏览器 Cookie。登录页和工作台均可返回公开目录。
+
+目录卡片随屏幕和内容自适应，窄屏使用单列；安装包提供“下载 / 另存为”，网站显示“进入网站”。网站和安装包可以同时存在：在软件资料设置独立网站地址，或由 Agent 使用 `website` / `publish --website-url` 登记实际内网 IP 与端口；变更网站地址不必新增版本。“我的软件 → 软件详情”集中展示软件资料和网站入口，通用反馈接入说明位于反馈模块。
 
 本机域名为 `root.internal`，目标地址为 `http://root.internal`。默认额外监听 80，原 5088 保留；`--http-port 0` 可关闭额外监听。域名需要 hosts 或局域网 DNS 配置，应用监听端口不会自动替整网配置 DNS。参见 [本机与局域网域名配置](docs/local-access.md)。
 

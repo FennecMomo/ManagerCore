@@ -1,4 +1,5 @@
 using ManagerCore.Server.Platform;
+using ManagerCore.Server.Software;
 using Microsoft.EntityFrameworkCore;
 
 namespace ManagerCore.Server.Distribution;
@@ -12,17 +13,17 @@ public static class LinkPublishing
     {
         if (!ReleaseRules.TryNormalizeVersion(input.Version, out var version))
             return Api.Error(400, "版本格式为三段或四段数字，例如 1.2.0 或 1.2.0.1。");
-        var value = input.Url?.Trim();
-        if (string.IsNullOrEmpty(value) || value.Any(char.IsControl) || !Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || string.IsNullOrEmpty(uri.Host))
+        if (!SoftwareModule.TryNormalizeWebsite(input.Url, out var website) || website is null)
             return Api.Error(400, "访问地址须为完整的 HTTP 或 HTTPS 地址。");
         if (await db.Releases.AnyAsync(x => x.SoftwareId == softwareId && x.Version == version, token))
             return Api.Error(409, "该版本已发布，请使用新版本号。");
         var software = await db.Software.SingleOrDefaultAsync(x => x.Id == softwareId, token);
         if (software is null) return Results.NotFound();
-        var release = new SoftwareRelease { SoftwareId = softwareId, Version = version, ExternalUrl = uri.AbsoluteUri };
+        var release = new SoftwareRelease { SoftwareId = softwareId, Version = version, ExternalUrl = website };
         db.Releases.Add(release);
         software.IsListed = true;
+        software.WebsiteUrl = website;
+        software.UpdatedUtc = DateTime.UtcNow;
         try { await db.SaveChangesAsync(token); }
         catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 19 })
         {

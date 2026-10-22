@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace ManagerCore.Server.AgentPublishing;
 
-public sealed record AgentSoftwareInput(string SoftwareKey, string Name, string? Description);
+public sealed record AgentSoftwareInput(string SoftwareKey, string Name, string? Description, string? WebsiteUrl = null);
 
 public static class AgentPublishingModule
 {
@@ -45,7 +45,8 @@ public static class AgentPublishingModule
             return await next(context);
         });
         DeltaApi.MapManagement(agent);
-        agent.MapGet("/software", async (HttpContext http, PlatformDbContext db) => Results.Ok(new { items = await db.Software.AsNoTracking().Where(x => x.OwnerId == http.User.OwnerId()).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name, x.Description, x.SoftwareKey, x.IsListed }).ToArrayAsync() }));
+        agent.MapGet("/software", async (HttpContext http, PlatformDbContext db) => Results.Ok(new { items = await db.Software.AsNoTracking().Where(x => x.OwnerId == http.User.OwnerId()).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name, x.Description, x.WebsiteUrl, x.SoftwareKey, x.IsListed }).ToArrayAsync() }));
+        agent.MapPut("/software/{id:guid}/website", SoftwareModule.UpdateWebsiteAsync);
         // Keep JSON binding inside the handler so the Bearer filter runs before any body is read.
         agent.MapPost("/software", async (HttpContext http, PlatformDbContext db, FeedbackWriteGate gate, CancellationToken token) =>
         {
@@ -89,11 +90,12 @@ public static class AgentPublishingModule
         });
     }
     private static Task<bool> Owns(PlatformDbContext db, HttpContext http, Guid id) => db.Software.AnyAsync(x => x.Id == id && x.OwnerId == http.User.OwnerId());
-    private static object View(SoftwareRecord item) => new { item.Id, item.Name, item.Description, item.SoftwareKey, item.IsListed };
+    private static object View(SoftwareRecord item) => new { item.Id, item.Name, item.Description, item.WebsiteUrl, item.SoftwareKey, item.IsListed };
     private static async Task<IResult> CreateSoftware(AgentSoftwareInput input, HttpContext http, PlatformDbContext db, FeedbackWriteGate gate, CancellationToken token)
     {
         if (!SoftwareIdentity.TryNormalizeKey(input.SoftwareKey, out var key) || string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > 100 || input.Description?.Length > 2000)
             return Api.Error(400, "请填写稳定软件标识（3–100位）、名称（1–100字）和不超过2000字的描述。");
+        if (!SoftwareModule.TryNormalizeWebsite(input.WebsiteUrl, out var website)) return Api.Error(400, "网站地址须为完整的 HTTP 或 HTTPS 地址。");
         var ownerId = http.User.OwnerId();
         await gate.Gate.WaitAsync(token);
         try
@@ -102,7 +104,7 @@ public static class AgentPublishingModule
             if (existing is not null) return Results.Ok(View(existing));
             var id = SoftwareIdentity.IdFor(ownerId, key);
             if (await db.Software.AnyAsync(x => x.Id == id, token)) return Api.Error(409, "软件标识冲突，请检查已有软件。");
-            var item = new SoftwareRecord { Id = id, OwnerId = ownerId, SoftwareKey = key, Name = input.Name.Trim(), Description = input.Description?.Trim() ?? "", IsListed = false, RequiresRegistrationTicket = true };
+            var item = new SoftwareRecord { Id = id, OwnerId = ownerId, SoftwareKey = key, Name = input.Name.Trim(), Description = input.Description?.Trim() ?? "", WebsiteUrl = website, IsListed = website is not null, RequiresRegistrationTicket = true };
             db.Software.Add(item);
             try { await db.SaveChangesAsync(token); }
             catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 19 })

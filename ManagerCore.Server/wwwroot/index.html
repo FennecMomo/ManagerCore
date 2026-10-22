@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>ManagerCore · 应用目录</title>
-  <link rel="stylesheet" href="/styles.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" href="/styles.css?v=0.8.1-5178a0ea5e">
+  <script type="module" src="/app.js?v=0.8.1-48dd7c90f3"></script>
 </head>
 <body>
   <div id="boot" class="boot"><div class="brand-mark">M<span></span></div><p>正在连接管理中心…</p></div>
@@ -56,8 +56,18 @@
       <footer class="workspace-footer"><span>ManagerCore</span><span>连接软件、用户与每一次改进。</span></footer>
     </div>
   </div>
-  <dialog id="softwareDialog" class="modal"><form id="softwareForm" class="modal-inner"><div class="modal-heading"><div><span class="eyebrow">我的软件</span><h2 id="softwareDialogTitle">登记软件</h2></div><button type="button" class="icon-button dialog-close" data-close="softwareDialog" aria-label="关闭">×</button></div><p class="muted">为软件创建独立的反馈空间。</p><label class="field">软件名称<input id="softwareName" required maxlength="100" placeholder="例如：ResourceManager"></label><label class="field">软件简介<textarea id="softwareDescription" maxlength="2000" rows="4" placeholder="简单介绍这款软件的用途"></textarea></label><label class="toggle-row"><span><strong>接收用户反馈</strong><small>关闭后，公共 API 将停止接收此软件的新反馈。</small></span><input id="softwareAccepts" type="checkbox" checked></label><p id="softwareError" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="button" class="button secondary" data-close="softwareDialog">取消</button><button id="softwareSave" type="submit" class="button primary">登记软件</button></div></form></dialog>
+  <dialog id="softwareDialog" class="modal"><form id="softwareForm" class="modal-inner"><div class="modal-heading"><div><span class="eyebrow">我的软件</span><h2 id="softwareDialogTitle">登记软件</h2></div><button type="button" class="icon-button dialog-close" data-close="softwareDialog" aria-label="关闭">×</button></div><p class="muted">管理软件资料、安装包和网站入口。</p><label class="field">软件名称<input id="softwareName" required maxlength="100" placeholder="例如：ResourceManager"></label><label class="field">软件简介<textarea id="softwareDescription" maxlength="2000" rows="4" placeholder="简单介绍这款软件的用途"></textarea></label><label class="field">网站地址（可选）<input id="softwareWebsite" type="url" maxlength="2048" placeholder="http://192.168.1.50:8080"><small>网页服务填写实际访问地址，可与安装包同时提供。</small></label><label class="toggle-row"><span><strong>接收用户反馈</strong><small>关闭后，公共 API 将停止接收此软件的新反馈。</small></span><input id="softwareAccepts" type="checkbox" checked></label><p id="softwareError" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="button" class="button secondary" data-close="softwareDialog">取消</button><button id="softwareSave" type="submit" class="button primary">登记软件</button></div></form></dialog>
   <dialog id="softwareDetailsDialog" class="modal wide"><div id="softwareDetails" class="modal-inner"></div></dialog>
+  <dialog id="savePackageDialog" class="modal" aria-labelledby="savePackageTitle">
+    <form id="savePackageForm" class="modal-inner software-save-form">
+      <div class="modal-heading"><div><span class="eyebrow">安装包下载</span><h2 id="savePackageTitle">另存为</h2></div><button type="button" class="icon-button dialog-close" data-close="savePackageDialog" aria-label="关闭">×</button></div>
+      <p id="savePackageOriginal" class="muted"></p>
+      <label class="field">保存文件名<input id="savePackageName" required maxlength="180" autocomplete="off"></label>
+      <p class="save-package-note">可以修改下载文件名。保存位置由浏览器的下载设置决定；需要每次选择文件夹时，请开启浏览器的下载位置询问。</p>
+      <p id="savePackageError" class="form-error" role="alert" hidden></p>
+      <div class="modal-actions"><button type="button" class="button secondary" data-close="savePackageDialog">取消</button><button type="submit" class="button primary">下载此文件</button></div>
+    </form>
+  </dialog>
   <dialog id="rejectDialog" class="modal"><form id="rejectForm" class="modal-inner"><div class="modal-heading"><div><span class="eyebrow">处理反馈</span><h2>说明拒绝原因</h2></div><button type="button" class="icon-button dialog-close" data-close="rejectDialog" aria-label="关闭">×</button></div><p class="muted">简要说明无法接受或暂不计划处理这条反馈的原因。</p><label class="field">拒绝原因<textarea id="rejectReason" rows="5" required maxlength="1000" placeholder="请填写明确的原因，最多 1000 字"></textarea></label><p id="rejectError" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="button" class="button secondary" data-close="rejectDialog">取消</button><button id="rejectSave" type="submit" class="button danger">拒绝反馈</button></div></form></dialog>
   <dialog id="agentPublishDialog" class="modal wide" aria-labelledby="agentPublishTitle">
     <div class="modal-inner">

@@ -30,6 +30,7 @@ DELTA = "44444444-4444-4444-8444-444444444444"
 API = "/api/v1/agent/publish/software"
 RELEASES = f"{API}/{SOFTWARE}/releases"
 DELTAS = f"{API}/{SOFTWARE}/deltas"
+WEBSITE = f"{API}/{SOFTWARE}/website"
 TOKEN = "isolated-test-token"
 PAYLOAD = b"MZ-isolated-package-content\n" * 4096
 HASH = hashlib.sha256(PAYLOAD).hexdigest()
@@ -77,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
         state["calls"][("GET", path)] += 1
         if path == "/api/v1/browser/skills":
             state["manifest_authenticated"] = self.headers.get("Authorization") is not None
-            self.send_json({"items": [{"name": "managercore-publish", "version": "1.2.0", "serverVersion": "99.0.0", "downloadPath": "/skill.zip", "sha256": "d" * 64,
+            self.send_json({"items": [{"name": "managercore-publish", "version": "1.2.1", "serverVersion": "99.0.0", "downloadPath": "/skill.zip", "sha256": "d" * 64,
                                        "fileHashes": {name: hashlib.sha256((SOURCE / name).read_bytes()).hexdigest() for name in FILES}}]})
             return
         if path == "/mock/package":
@@ -91,7 +92,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({}, 401)
             return
         if path == API:
-            self.send_json({"items": [{"id": SOFTWARE, "name": "Isolated app", "description": "", "softwareKey": "test.app"}]})
+            if state.get("website_get_fail_after_put") and state["calls"][("PUT", WEBSITE)]:
+                self.send_json({}, 503)
+                return
+            software = {"id": SOFTWARE, "name": "Isolated app", "description": "", "softwareKey": "test.app"}
+            if not state.get("omit_website"):
+                software["websiteUrl"] = state["website_url"]
+            self.send_json({"items": [software]})
         elif path == RELEASES:
             self.send_json({"items": [base_release()] + ([target_release()] if state["target_exists"] else []) + ([state["link"]] if state.get("link") else [])})
         elif path == DELTAS:
@@ -146,9 +153,31 @@ class Handler(BaseHTTPRequestHandler):
         elif path == f"{API}/{SOFTWARE}/links":
             request = json.loads(raw)
             state["link"] = {"id": "55555555-5555-4555-8555-555555555555", "kind": "link", "version": request["version"], "url": request["url"], "downloadUrl": request["url"]}
+            state["website_url"] = request["url"]
             self.send_json(state["link"], 201)
         else:
             self.send_json({}, 404)
+
+
+    def do_PUT(self):
+        path = urlsplit(self.path).path
+        state = self.server.state
+        state["calls"][("PUT", path)] += 1
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.headers.get("Authorization") != "Bearer " + TOKEN:
+            self.send_json({}, 401)
+            return
+        if path != WEBSITE:
+            self.send_json({}, 404)
+            return
+        state["website_request"] = json.loads(raw)
+        code = state["website_put_code"]
+        if (200 <= code < 300 or state.get("website_apply_on_error")) and not state.get("website_ignore_update"):
+            state["website_url"] = state["website_request"]["url"]
+        if state["interrupt_website"]:
+            self.interrupted()
+        else:
+            self.send_json({"websiteUrl": state["website_url"]}, code)
 
 
 class PublishHelperTests(unittest.TestCase):
@@ -182,7 +211,8 @@ class PublishHelperTests(unittest.TestCase):
 
     def setUp(self):
         self.state = {"calls": Counter(), "target_exists": False, "has_delta": False, "auto_delta": True, "delta_status": "pending",
-                      "delta_get_code": 200, "delta_post_code": 202, "interrupt_package": False, "interrupt_delta": False}
+                      "delta_get_code": 200, "delta_post_code": 202, "interrupt_package": False, "interrupt_delta": False,
+                      "website_url": None, "website_put_code": 200, "interrupt_website": False}
         self.http.state = self.state
 
     def cli(self, *arguments, code=0):
@@ -318,10 +348,124 @@ class PublishHelperTests(unittest.TestCase):
         self.assertEqual(result["release"]["kind"], "link")
         self.assertEqual(self.state["calls"][("GET", DELTAS)], 0)
 
-    def test_skill_check_update_uses_1_2_metadata_and_preserves_connection(self):
+    def test_website_updates_lan_address_and_verifies_owned_software_metadata(self):
+        result = self.cli("website", SOFTWARE, "--url", "http://192.168.1.50:8080")
+        self.assertEqual(result["status"], "updated")
+        self.assertEqual(result["websiteUrl"], "http://192.168.1.50:8080/")
+        self.assertEqual(self.state["website_request"], {"url": "http://192.168.1.50:8080/"})
+        self.assertEqual(self.state["calls"][("GET", API)], 2)
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 1)
+        self.assertEqual(self.cli("list")["items"][0]["websiteUrl"], result["websiteUrl"])
+        self.assertEqual(self.state["calls"][("POST", RELEASES)], 0)
+
+    def test_website_normalizes_domain_and_reuses_same_metadata_without_put(self):
+        self.state["website_url"] = "http://intranet/app/"
+        result = self.cli("website", SOFTWARE, "--url", "http://INTRANET:80/old/../app/")
+        self.assertEqual(result["status"], "already_set")
+        self.assertEqual(result["websiteUrl"], "http://intranet/app/")
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 0)
+
+    def test_website_clear_changes_only_metadata_and_is_idempotent(self):
+        self.state.update(target_exists=True, website_url="https://intranet/")
+        result = self.cli("website", SOFTWARE, "--clear")
+        self.assertEqual(result["status"], "updated")
+        self.assertIsNone(result["websiteUrl"])
+        self.assertEqual(self.state["website_request"], {"url": None})
+        self.assertTrue(self.state["target_exists"])
+        self.assertEqual(self.cli("website", SOFTWARE, "--clear")["status"], "already_set")
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 1)
+        self.assertEqual(self.state["calls"][("POST", RELEASES)], 0)
+
+    def test_website_clear_cannot_be_combined_with_url(self):
+        result = self.cli("website", SOFTWARE, "--url", "http://intranet/", "--clear", code=2)
+        self.assertIn("not allowed with argument", result)
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 0)
+
+    def test_website_interrupted_put_is_recovered_by_one_get_without_repeating_put(self):
+        self.state["interrupt_website"] = True
+        result = self.cli("website", SOFTWARE, "--url", "http://intranet:8080/")
+        self.assertEqual(result["status"], "recovered")
+        self.assertEqual(result["websiteUrl"], "http://intranet:8080/")
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 1)
+        self.assertEqual(self.state["calls"][("GET", API)], 2)
+
+    def test_website_server_error_can_only_recover_if_persisted_value_matches(self):
+        self.state.update(website_put_code=503, website_apply_on_error=True)
+        self.assertEqual(self.cli("website", SOFTWARE, "--url", "https://intranet/")["status"], "recovered")
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 1)
+
+    def test_website_unconfirmed_put_fails_without_false_success(self):
+        self.state.update(interrupt_website=True, website_ignore_update=True)
+        result = self.cli("website", SOFTWARE, "--url", "http://intranet/", code=1)
+        self.assertIn("could not be confirmed", result)
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 1)
+
+    def test_website_success_receipt_without_persisted_value_is_not_accepted(self):
+        self.state["website_ignore_update"] = True
+        result = self.cli("website", SOFTWARE, "--url", "http://intranet/", code=1)
+        self.assertIn("could not be confirmed", result)
+        self.assertEqual(self.state["calls"][("GET", API)], 2)
+
+    def test_website_missing_metadata_field_is_not_mistaken_for_cleared_state(self):
+        self.state.update(omit_website=True, website_put_code=404)
+        result = self.cli("website", SOFTWARE, "--clear", code=1)
+        self.assertIn("HTTP 404", result)
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 1)
+
+    def test_website_failure_after_full_publication_preserves_full_result(self):
+        self.state["website_put_code"] = 401
+        result = self.publish("--website-url", "http://192.168.1.50:8080/")
+        self.assertEqual(result["outcome"], "published")
+        self.assertEqual(result["release"]["sha256"], HASH)
+        self.assertEqual(result["website"]["status"], "update_failed")
+        self.assertIn("HTTP 401", result["website"]["reason"])
+        self.assertEqual(result["delta"]["status"], "pending")
+
+    def test_existing_full_package_can_add_website_without_upload_or_new_version(self):
+        self.state["target_exists"] = True
+        result = self.publish("--website-url", "http://192.168.1.50:8080")
+        self.assertEqual(result["outcome"], "already_published")
+        self.assertEqual(result["release"]["version"], "2.0.0")
+        self.assertEqual(result["website"]["status"], "updated")
+        self.assertEqual(self.state["calls"][("POST", RELEASES)], 0)
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 1)
+
+    def test_new_full_package_can_publish_and_recover_website_separately(self):
+        self.state["interrupt_website"] = True
+        result = self.publish("--website-url", "https://intranet/")
+        self.assertEqual(result["outcome"], "published")
+        self.assertEqual(result["website"]["status"], "recovered")
+        self.assertEqual(self.state["calls"][("POST", RELEASES)], 1)
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 1)
+
+    def test_website_verification_failure_does_not_erase_confirmed_full_publication(self):
+        self.state["website_get_fail_after_put"] = True
+        result = self.publish("--website-url", "https://intranet/")
+        self.assertEqual(result["outcome"], "published")
+        self.assertEqual(result["website"]["status"], "update_failed")
+        self.assertIn("HTTP 503", result["website"]["reason"])
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 1)
+
+    def test_website_rejects_listening_addresses_without_uploading_or_guessing_a_host(self):
+        for url in ("http://0.0.0.0:8080", "http://[::]:8080", "http://[0:0:0:0:0:0:0:0]/"):
+            with self.subTest(url=url):
+                self.assertIn("listening address", self.cli("website", SOFTWARE, "--url", url, code=1))
+        self.assertIn("listening address", self.publish("--website-url", "http://0.0.0.0:8080", code=1))
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 0)
+        self.assertEqual(self.state["calls"][("POST", RELEASES)], 0)
+
+    def test_existing_link_reuse_preserves_separately_managed_current_website(self):
+        self.state.update(website_url="https://new-intranet/", link={"id": "55555555-5555-4555-8555-555555555555", "kind": "link", "version": "3.0.0", "url": "http://intranet/", "downloadUrl": "http://intranet/"})
+        result = self.cli("link", "--software-id", SOFTWARE, "--version", "3.0.0", "--url", "http://intranet/")
+        self.assertEqual(result["outcome"], "already_published")
+        self.assertEqual(self.state["website_url"], "https://new-intranet/")
+        self.assertEqual(self.state["calls"][("PUT", WEBSITE)], 0)
+        self.assertEqual(self.state["calls"][("POST", f"{API}/{SOFTWARE}/links")], 0)
+
+    def test_skill_check_update_uses_1_2_1_metadata_and_preserves_connection(self):
         original = self.connection.read_bytes()
         result = self.cli("check-update")
-        self.assertEqual(result["localVersion"], "1.2.0")
+        self.assertEqual(result["localVersion"], "1.2.1")
         self.assertEqual(result["status"], "up_to_date")
         self.assertFalse(self.state["manifest_authenticated"])
         self.assertEqual(self.connection.read_bytes(), original)

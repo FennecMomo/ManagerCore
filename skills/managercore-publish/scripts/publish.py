@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -95,6 +96,18 @@ def http_url(url: str) -> str:
         return urlunsplit((parsed.scheme, authority, path, escapes(query), escapes(fragment)))
     except (ValueError, TypeError, AttributeError):
         raise PublishError("URL must be an absolute HTTP(S) address.") from None
+
+
+def website_url(value: str) -> str:
+    result = http_url(value)
+    host = urlsplit(result).hostname
+    try:
+        unspecified = ipaddress.ip_address(host).is_unspecified
+    except ValueError:
+        unspecified = host == "0"
+    if unspecified:
+        raise PublishError("Use a reachable website host or IP and port, not the unspecified listening address 0.0.0.0 or ::.")
+    return result
 
 
 class Connection:
@@ -326,7 +339,35 @@ def check_update(args):
 def software_view(item):
     result = {key: item[key] for key in ("id", "name", "description", "softwareKey", "acceptsFeedback", "isListed", "createdUtc", "updatedUtc") if key in item}
     result["id"] = identifier(item.get("id"))
+    if "websiteUrl" in item:
+        result["websiteUrl"] = http_url(item["websiteUrl"]) if item["websiteUrl"] is not None else None
     return result
+
+
+def owned_software(session, software):
+    matches = [software_view(item) for item in items(session.json_request("GET", BASE)) if item.get("id") == software]
+    if len(matches) != 1:
+        raise PublishError("Software was not found in the publisher's software list.")
+    return matches[0]
+
+
+def update_website(session, software, url):
+    current = owned_software(session, software)
+    if "websiteUrl" in current and current["websiteUrl"] == url:
+        return {"softwareId": software, "status": "already_set", "websiteUrl": url}
+    recovered = False
+    try:
+        session.json_request("PUT", f"{BASE}/{software}/website", {"url": url})
+    except PublishError as error:
+        if isinstance(error, ApiError) and error.status < 500 and error.status not in (409, 429):
+            raise
+        recovered = True
+    # A receipt or interrupted connection is insufficient: verify persisted metadata once.
+    # PUT is idempotent, but do not silently repeat it after an uncertain result.
+    confirmed = owned_software(session, software)
+    if "websiteUrl" not in confirmed or confirmed["websiteUrl"] != url:
+        raise PublishError("Website update could not be confirmed from the software list. No PUT was repeated; query owned software before retrying.")
+    return {"softwareId": software, "status": "recovered" if recovered else "updated", "websiteUrl": url}
 
 
 def release_view(session, item):
@@ -477,7 +518,7 @@ def recover_release(session, software, version, expected):
 
 
 def publish_link(session, args, software, version):
-    expected = {"kind": "link", "url": http_url(args.url)}
+    expected = {"kind": "link", "url": website_url(args.url)}
     release = match_version(history(session, software), version, expected)
     outcome = "already_published"
     if release is None:
@@ -499,6 +540,8 @@ def publish_link(session, args, software, version):
 
 
 def run(session, args):
+    if args.command == "website":
+        return update_website(session, identifier(args.software_id), None if args.clear else website_url(args.url))
     if args.command == "deltas":
         software = identifier(args.software_id)
         try:
@@ -547,6 +590,7 @@ def run(session, args):
     version = canonical_version(args.version)
     if args.command == "link":
         return publish_link(session, args, software, version)
+    requested_website = website_url(args.website_url) if args.website_url is not None else None
     delta_from = canonical_version(args.delta_from) if args.delta_from else None
     if delta_from and tuple(map(int, delta_from.split("."))) >= tuple(map(int, version.split("."))):
         raise PublishError("Delta base version must be older than its target version.")
@@ -585,8 +629,14 @@ def run(session, args):
                 raise PublishError("Release history ID differs from the upload receipt; publication was not accepted by this helper.")
     if args.verify_download:
         session.verify_download(release)
-    return {"outcome": outcome, "softwareId": software, "release": release, "downloadVerified": args.verify_download,
-            "delta": publish_delta_status(session, software, release, delta_from)}
+    result = {"outcome": outcome, "softwareId": software, "release": release, "downloadVerified": args.verify_download,
+              "delta": publish_delta_status(session, software, release, delta_from)}
+    if requested_website is not None:
+        try:
+            result["website"] = update_website(session, software, requested_website)
+        except PublishError as error:
+            result["website"] = {"softwareId": software, "status": "update_failed", "requestedUrl": requested_website, "reason": str(error)}
+    return result
 
 
 def main():
@@ -607,6 +657,12 @@ def main():
     publish.add_argument("--package", required=True)
     publish.add_argument("--verify-download", action="store_true")
     publish.add_argument("--delta-from", help="Explicitly queue a base-version to target delta after the complete package is confirmed")
+    publish.add_argument("--website-url", help="Set the software's independent running website URL after confirming the complete package")
+    website = commands.add_parser("website", help="Set or clear the software's running website URL without creating a release")
+    website.add_argument("software_id")
+    website_choice = website.add_mutually_exclusive_group(required=True)
+    website_choice.add_argument("--url", help="Actual HTTP(S) website host or IP and port")
+    website_choice.add_argument("--clear", action="store_true", help="Clear only the software website URL; keep its release history")
     deltas = commands.add_parser("deltas", help="Query delta generation states without waiting for background work")
     deltas.add_argument("software_id")
     build_delta = commands.add_parser("build-delta", help="Queue or retry a delta between two already published package versions")
