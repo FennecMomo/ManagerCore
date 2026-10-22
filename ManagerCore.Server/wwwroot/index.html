@@ -11,7 +11,7 @@
 <body>
   <div id="boot" class="boot"><div class="brand-mark">M<span></span></div><p>正在连接管理中心…</p></div>
   <div id="catalog" class="catalog-shell" hidden>
-    <header class="catalog-header"><a class="brand" href="#catalog"><div class="brand-mark">M<span></span></div><div>ManagerCore<small>应用目录</small></div></a><a id="publishApp" href="#distribution" class="button primary">＋ 发布应用</a></header>
+    <header class="catalog-header"><a class="brand" href="#catalog"><div class="brand-mark">M<span></span></div><div>ManagerCore<small>应用目录</small></div></a><a id="publishApp" href="#distribution" class="button primary">开发者后台</a></header>
     <main id="catalogContent" class="catalog-content" tabindex="-1"></main>
     <footer class="catalog-footer">ManagerCore · 发现应用，下载即用</footer>
   </div>
@@ -45,7 +45,7 @@
         <a href="#overview" data-view="overview"><span class="nav-icon" aria-hidden="true">◫</span>概览</a>
         <a href="#software" data-view="software"><span class="nav-icon" aria-hidden="true">▦</span>我的软件<span id="softwareNavCount" class="nav-count">0</span></a>
         <a href="#feedback" data-view="feedback"><span class="nav-icon" aria-hidden="true">▤</span>用户反馈<span id="feedbackNavCount" class="nav-count"></span></a>
-        <a href="#distribution" data-view="distribution"><span class="nav-icon" aria-hidden="true">↥</span>软件分发</a>
+        <a href="#distribution" data-view="distribution"><span class="nav-icon" aria-hidden="true">↥</span>开发者后台</a>
       </nav>
       <div class="sidebar-info"><div class="sidebar-info-icon" aria-hidden="true">✦</div><strong>每个建议，都是下一步</strong><p>为软件接入反馈 API，<br>让用户的声音触手可及。</p><a href="#software">查看我的软件 <span aria-hidden="true">→</span></a></div>
       <div class="sidebar-bottom"><a href="#account" data-view="account" class="account-link"><span id="sidebarAvatar" class="avatar">M</span><span><strong id="sidebarUsername"></strong><small>发布者账号</small></span><span aria-hidden="true">↗</span></a></div>
@@ -59,6 +59,17 @@
   <dialog id="softwareDialog" class="modal"><form id="softwareForm" class="modal-inner"><div class="modal-heading"><div><span class="eyebrow">我的软件</span><h2 id="softwareDialogTitle">登记软件</h2></div><button type="button" class="icon-button dialog-close" data-close="softwareDialog" aria-label="关闭">×</button></div><p class="muted">为软件创建独立的反馈空间。</p><label class="field">软件名称<input id="softwareName" required maxlength="100" placeholder="例如：ResourceManager"></label><label class="field">软件简介<textarea id="softwareDescription" maxlength="2000" rows="4" placeholder="简单介绍这款软件的用途"></textarea></label><label class="toggle-row"><span><strong>接收用户反馈</strong><small>关闭后，公共 API 将停止接收此软件的新反馈。</small></span><input id="softwareAccepts" type="checkbox" checked></label><p id="softwareError" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="button" class="button secondary" data-close="softwareDialog">取消</button><button id="softwareSave" type="submit" class="button primary">登记软件</button></div></form></dialog>
   <dialog id="softwareDetailsDialog" class="modal wide"><div id="softwareDetails" class="modal-inner"></div></dialog>
   <dialog id="rejectDialog" class="modal"><form id="rejectForm" class="modal-inner"><div class="modal-heading"><div><span class="eyebrow">处理反馈</span><h2>说明拒绝原因</h2></div><button type="button" class="icon-button dialog-close" data-close="rejectDialog" aria-label="关闭">×</button></div><p class="muted">简要说明无法接受或暂不计划处理这条反馈的原因。</p><label class="field">拒绝原因<textarea id="rejectReason" rows="5" required maxlength="1000" placeholder="请填写明确的原因，最多 1000 字"></textarea></label><p id="rejectError" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="button" class="button secondary" data-close="rejectDialog">取消</button><button id="rejectSave" type="submit" class="button danger">拒绝反馈</button></div></form></dialog>
+  <dialog id="agentPublishDialog" class="modal wide" aria-labelledby="agentPublishTitle">
+    <div class="modal-inner">
+      <div class="modal-heading"><div><span class="eyebrow">AI 上传</span><h2 id="agentPublishTitle">复制 Agent 提示词</h2></div><button type="button" class="icon-button dialog-close" data-close="agentPublishDialog" aria-label="关闭">×</button></div>
+      <p class="muted">将提示词交给你信任的编程 Agent。它会先下载并阅读本站发布 Skill，再按指引确认软件、版本和安装包。</p>
+      <div class="agent-token-note">提示词含有效期为 30 分钟的授权令牌，可登记和发布当前账号的软件，仅交给你信任的 Agent，请勿公开或转发。无需复制本站 Cookie 或账号密码。</div>
+      <p id="agentPromptStatus" class="agent-prompt-status" role="status" aria-live="polite"></p>
+      <label id="agentPromptField" class="field agent-prompt-field" hidden>完整提示词<textarea id="agentPromptText" rows="15" readonly spellcheck="false" autocomplete="off" aria-label="完整 Agent 提示词，可选中后手动复制"></textarea></label>
+      <p id="agentPromptExpiry" class="integration-note" hidden></p>
+      <div class="modal-actions"><button id="agentPromptRetry" type="button" class="button secondary">重新生成</button><button id="agentPromptCopy" type="button" class="button primary" disabled>复制提示词</button></div>
+    </div>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

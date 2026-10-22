@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.12" />
@@ -13,5 +13,10 @@
   </ItemGroup>
   <ItemGroup>
     <Content Update="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\skills\managercore-publish\SKILL.md" LogicalName="ManagerCore.AgentSkill.SKILL.md" />
+    <EmbeddedResource Include="..\skills\managercore-publish\scripts\publish.py" LogicalName="ManagerCore.AgentSkill.publish.py" />
+    <EmbeddedResource Include="..\skills\managercore-publish\references\api.md" LogicalName="ManagerCore.AgentSkill.api.md" />
   </ItemGroup>
 </Project>

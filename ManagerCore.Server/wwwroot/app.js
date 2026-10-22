@@ -2,8 +2,8 @@ const $ = id => document.getElementById(id);
 const categories = { Problem: '问题', Suggestion: '建议', Experience: '体验', Other: '其他' };
 const feedbackSources = { api: '软件 ID 接入', auto: '自动建档接入' };
 const statuses = { PendingReview: '待接受', Accepted: '已接受', Rejected: '已拒绝', Completed: '已完成', UserClosed: '用户已关闭' };
-const views = { market: '应用市场', overview: '概览', software: '我的软件', feedback: '用户反馈', distribution: '软件分发', account: '账号设置' };
-const state = { user: null, software: [], csrf: null, csrfPromise: null, view: 'catalog', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, filters: { softwareId: '', category: '', status: 'all', source: '', query: '', page: 1, pageSize: 20 } };
+const views = { market: '应用市场', overview: '概览', software: '我的软件', feedback: '用户反馈', distribution: '开发者后台', account: '账号设置' };
+const state = { user: null, software: [], csrf: null, csrfPromise: null, view: 'catalog', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, agentPromptTicket: 0, filters: { softwareId: '', category: '', status: 'all', source: '', query: '', page: 1, pageSize: 20 } };
 let toastTimer, searchTimer;
 
 function el(tag, className, text) {
@@ -193,7 +193,64 @@ function openSoftware(item = null) {
   $('softwareDialog').showModal(); $('softwareName').focus();
 }
 async function copyText(value, node) {
-  try { await navigator.clipboard.writeText(value); const old = node.textContent; node.textContent = '已复制'; setTimeout(() => { node.textContent = old; }, 1800); } catch { toast('复制未完成。可以选中内容后手动复制。', true); }
+  let copied = false;
+  try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(value); copied = true; } } catch { /* HTTP and permission restrictions fall back to a user-selectable field. */ }
+  if (!copied) {
+    const previous = document.activeElement, temporary = el('textarea');
+    temporary.value = value; temporary.setAttribute('aria-label', '复制内容'); temporary.className = 'copy-fallback';
+    (node.closest('dialog') || document.body).append(temporary);
+    try { temporary.focus(); temporary.select(); copied = document.execCommand?.('copy') === true; } catch { copied = false; }
+    finally { temporary.remove(); previous?.focus({ preventScroll: true }); }
+  }
+  if (copied) { const old = node.textContent; node.textContent = '已复制'; setTimeout(() => { node.textContent = old; }, 1800); }
+  else toast('复制未完成。请选中完整提示词或代码后手动复制。', true);
+  return copied;
+}
+function siteUrl(path) {
+  if (typeof path !== 'string' || !path) throw new Error('授权资料缺少 Skill 或 API 地址，请重新生成。');
+  const url = new URL(path, location.origin);
+  if (url.origin !== location.origin || !['http:', 'https:'].includes(url.protocol)) throw new Error('授权地址不是当前站点，请重新生成。');
+  return url.href;
+}
+function buildAgentPrompt(data) {
+  if (typeof data?.token !== 'string' || !data.token || data.skillName !== 'managercore-publish' || !(Date.parse(data.expiresUtc) > Date.now())) throw new Error('发布授权资料无效或已过期，请重新生成。');
+  const skill = siteUrl(data.skillPath), download = siteUrl(data.downloadPath), apiBase = siteUrl(data.apiBase);
+  return `请帮我将当前项目的软件安装包发布到 ManagerCore。只使用以下本站地址和这次授权，不要使用其他站点，不要索取或复制我的 Cookie、账号密码。\n\n第一步：先 GET 下载发布 Skill ZIP：\n${download}\n将 ZIP 解包并阅读其中的 SKILL.md；也可先 GET 阅读：\n${skill}\n下载内容中的脚本禁止直接执行；必须先阅读 SKILL.md 和相关脚本，按技能说明核对目标后再执行。Skill 名称：${data.skillName}。\n\n阅读技能后，按其指引确认当前项目的安装包产物、版本号，以及现有软件的身份与所属关系，然后通过本站 Agent 发布 API 上传并发布。优先关联当前授权账号已有的软件，禁止擅自认领其他账号的软件或随意创建重复条目。缺少安装包、明确版本或可确认的软件身份时，先向我询问，不要猜测。\n\n本站 Agent 发布 API 基址：\n${apiBase}\n仅在此站点 /api/v1/agent/publish 命名空间的请求中使用 Authorization: Bearer <token>。不要把令牌发往其他地址；Skill 下载请求不附带发布令牌。\n\n会话配置 JSON：\n${JSON.stringify({ server: location.origin, token: data.token, expiresUtc: data.expiresUtc }, null, 2)}\n\n此令牌是敏感的短期发布授权，允许在 30 分钟内登记和发布当前账号的软件，不是单次或单软件授权，仅交给我信任的 Agent，不得公开、转发、写入仓库或日志。若已过期，请让我回本站开发者后台重新生成。\n\n发布成功后，重新查询并核对软件归属、版本号、安装包大小、SHA-256 摘要与下载 URL；将这些核对结果及本站的完整下载链接反馈给我。`;
+}
+async function copyAgentPrompt() {
+  const text = $('agentPromptText').value;
+  if (!text || $('agentPromptCopy').disabled) return false;
+  const copied = await copyText(text, $('agentPromptCopy'));
+  if ($('agentPublishDialog').open) {
+    $('agentPromptStatus').classList.toggle('copy-failed', !copied);
+    $('agentPromptStatus').textContent = copied ? '提示词已复制。请粘贴给你信任的 Agent，并先确认它已阅读 Skill。' : '自动复制未完成。请在下方选中完整提示词手动复制，或点击“复制提示词”重试。';
+    if (!copied) { $('agentPromptText').focus(); $('agentPromptText').select(); }
+  }
+  return copied;
+}
+async function generateAgentPrompt() {
+  const dialog = $('agentPublishDialog'), ticket = ++state.agentPromptTicket, userId = state.user?.id;
+  $('agentPromptText').value = ''; $('agentPromptField').hidden = true; $('agentPromptExpiry').hidden = true;
+  $('agentPromptCopy').disabled = true; $('agentPromptRetry').disabled = true;
+  $('agentPromptStatus').classList.remove('copy-failed'); $('agentPromptStatus').textContent = '正在获取 30 分钟发布授权，请稍候…';
+  try {
+    const data = await api('/api/v1/browser/agent-publish/prompt', { method: 'POST' });
+    if (ticket !== state.agentPromptTicket || !dialog.open || state.user?.id !== userId) return;
+    $('agentPromptText').value = buildAgentPrompt(data); $('agentPromptField').hidden = false;
+    $('agentPromptExpiry').textContent = `授权到期：${date(data.expiresUtc)}。关闭此窗口后，页面不再保留提示词。`; $('agentPromptExpiry').hidden = false;
+    $('agentPromptCopy').disabled = false; $('agentPromptRetry').disabled = false;
+    $('agentPromptStatus').textContent = '提示词已生成，正在尝试复制…';
+    await copyAgentPrompt();
+  } catch (failure) {
+    if (ticket !== state.agentPromptTicket || !dialog.open) return;
+    $('agentPromptStatus').classList.add('copy-failed'); $('agentPromptStatus').textContent = failure.message || '授权生成失败，请重试。';
+    $('agentPromptRetry').disabled = false;
+  }
+}
+function openAgentPublish() {
+  if (!state.user) { navigate('distribution'); return; }
+  $('agentPublishDialog').showModal();
+  generateAgentPrompt();
 }
 function codeSample(title, text) { const wrap = el('div'), heading = el('div', 'code-heading'), copy = button('复制', 'button secondary compact'); copy.addEventListener('click', () => copyText(text, copy)); heading.append(el('h3', '', title), copy); wrap.append(heading, el('pre', 'code-block', text)); return wrap; }
 async function openSoftwareDetails(id) {
@@ -325,14 +382,14 @@ async function renderMarket(ticket, target) {
       } else { const unavailable = button('暂无安装包', 'button secondary full-width'); unavailable.disabled = true; card.append(el('p', 'market-file', '等待发布者上传'), unavailable); }
       grid.append(card);
     }
-    if (!items.length) grid.append(empty('▦', query ? '没有找到匹配的应用' : '应用目录还没有软件', query ? '试试其他名称或发布者。' : '发布者可从右上角“发布应用”进入工作台，登记并发布软件。'));
+    if (!items.length) grid.append(empty('▦', query ? '没有找到匹配的应用' : '应用目录还没有软件', query ? '试试其他名称或发布者。' : '发布者可从右上角“开发者后台”进入工作台，登记并发布软件。'));
   };
   search.addEventListener('input', draw); draw(); wrap.append(grid); target.replaceChildren(wrap);
 }
 
 async function renderDistribution(ticket) {
   if (ticket !== state.renderTicket) return;
-  const wrap = el('div'); wrap.append(pageHeading('软件分发', '上传版本与安装包，发布后所有访客均可从应用目录下载。'));
+  const wrap = el('div'); wrap.append(pageHeading('开发者后台', '手动上传安装包，或复制提示词让 AI Agent 按 Skill 完成发布。', [button('AI 上传 / 复制 Agent 提示词', 'button secondary agent-publish-trigger', openAgentPublish)]));
   if (!state.software.length) { const card = el('section', 'card'); card.append(empty('↥', '先登记一款软件', '登记后即可在这里发布版本。', button('登记软件', 'button primary', () => openSoftware()))); wrap.append(card); $('content').replaceChildren(wrap); return; }
   const panel = el('section', 'card release-publish'), form = el('form'), fields = el('div', 'release-fields');
   const choices = select(softwareOptions(false), state.distributionSoftwareId || state.software[0].id); if (!choices.value) choices.value = state.software[0].id;
@@ -397,6 +454,9 @@ $('rejectForm').addEventListener('submit', async event => {
   catch (error) { if (error.status !== 401) showError('rejectError', error.message); }
 });
 document.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => $(node.dataset.close).close()));
+$('agentPromptCopy').addEventListener('click', copyAgentPrompt);
+$('agentPromptRetry').addEventListener('click', generateAgentPrompt);
+$('agentPublishDialog').addEventListener('close', () => { state.agentPromptTicket++; $('agentPromptText').value = ''; $('agentPromptField').hidden = true; $('agentPromptCopy').disabled = true; });
 document.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('click', event => { if (event.target === dialog) { const rect = dialog.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close(); } }));
 $('mobileMenu').addEventListener('click', () => { const open = !$('sidebar').classList.contains('open'); $('sidebar').classList.toggle('open', open); $('sidebarBackdrop').hidden = !open; $('mobileMenu').setAttribute('aria-expanded', String(open)); });
 $('sidebarBackdrop').addEventListener('click', closeSidebar);

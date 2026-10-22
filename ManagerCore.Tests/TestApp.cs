@@ -6,7 +6,10 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace ManagerCore.Tests;
@@ -18,12 +21,12 @@ internal sealed class TestApp : IDisposable
     public string DataDirectory { get; }
     public ApplicationFactory Factory { get; }
 
-    public TestApp(string? existingDirectory = null, bool useDefaultRateLimits = false)
+    public TestApp(string? existingDirectory = null, bool useDefaultRateLimits = false, TimeProvider? timeProvider = null)
     {
         ownsDirectory = existingDirectory is null;
         DataDirectory = existingDirectory ?? Path.Combine(TemporaryRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(DataDirectory);
-        Factory = new ApplicationFactory(DataDirectory, useDefaultRateLimits);
+        Factory = new ApplicationFactory(DataDirectory, useDefaultRateLimits, timeProvider);
     }
 
     public HttpClient CreateClient() => Factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -49,13 +52,19 @@ internal sealed class TestApp : IDisposable
     }
 }
 
-internal sealed class ApplicationFactory(string dataDirectory, bool useDefaultRateLimits) : WebApplicationFactory<Program>
+internal sealed class ApplicationFactory(string dataDirectory, bool useDefaultRateLimits, TimeProvider? timeProvider) : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         var serverRoot = FindServerRoot();
         builder.UseContentRoot(serverRoot);
         builder.UseEnvironment("Testing");
+        if (timeProvider is not null)
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(timeProvider);
+            });
         builder.ConfigureAppConfiguration((_, configuration) =>
         {
             var settings = new Dictionary<string, string?>

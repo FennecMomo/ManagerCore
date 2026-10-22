@@ -10,6 +10,15 @@ const html = await readFile(new URL('../ManagerCore.Server/wwwroot/index.html', 
 const source = await readFile(new URL('../ManagerCore.Server/wwwroot/app.js', import.meta.url), 'utf8');
 const marketPath = '/api/v1/distribution/market';
 const mePath = '/api/v1/account/me';
+const promptPath = '/api/v1/browser/agent-publish/prompt';
+function promptData() {
+  return {
+    token: 'unit-test-agent-publish-token', expiresUtc: new Date(Date.now() + 30 * 60_000).toISOString(),
+    skillPath: '/api/v1/browser/skills/managercore-publish/SKILL.md',
+    downloadPath: '/api/v1/browser/skills/managercore-publish/download',
+    apiBase: '/api/v1/agent/publish', skillName: 'managercore-publish'
+  };
+}
 const software = {
   id: 'test-software', name: '目录测试软件', description: '公开下载与发布者管理',
   softwareKey: 'catalog-test', acceptsFeedback: true, isListed: true,
@@ -38,7 +47,7 @@ async function until(predicate, description) {
 async function flush() {
   for (let attempt = 0; attempt < 6; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
 }
-async function fixture({ hash = '', authenticated = false } = {}) {
+async function fixture({ hash = '', authenticated = false, clipboard = 'success' } = {}) {
   const window = new Window({
     url: `http://managercore.test/${hash}`,
     settings: {
@@ -49,8 +58,17 @@ async function fixture({ hash = '', authenticated = false } = {}) {
       suppressInsecureJavaScriptEnvironmentWarning: true
     }
   });
-  const calls = [];
-  const control = { authenticated, meOverride: null };
+  const calls = [], copies = [], fallbackCopies = [];
+  const control = { authenticated, meOverride: null, promptOverride: null, fallbackCopyResult: false };
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: clipboard === 'missing' ? undefined : { async writeText(text) { if (clipboard === 'reject') throw new Error('clipboard unavailable'); copies.push(text); } }
+  });
+  window.document.execCommand = command => {
+    assert.equal(command, 'copy');
+    fallbackCopies.push(window.document.activeElement?.value);
+    return control.fallbackCopyResult;
+  };
   window.fetch = async (input, options = {}) => {
     const url = new URL(String(input), window.location.origin);
     assert.equal(url.origin, 'http://managercore.test', 'unexpected external network');
@@ -63,6 +81,11 @@ async function fixture({ hash = '', authenticated = false } = {}) {
       return control.authenticated ? json({ id: 'publisher-test-id', username: 'publisher_test' }) : json({ detail: '请先登录。' }, 401);
     }
     if (path === '/api/v1/account/csrf') return json({ token: 'unit-test-csrf' });
+    if (path === promptPath) {
+      assert.equal(method, 'POST'); assert.equal(options.headers['X-CSRF-Token'], 'unit-test-csrf');
+      if (control.promptOverride) return control.promptOverride();
+      return control.authenticated ? json(promptData()) : json({ detail: '请先登录。' }, 401);
+    }
     if (path === '/api/v1/account/login' || path === '/api/v1/account/register') {
       assert.equal(options.headers['X-CSRF-Token'], 'unit-test-csrf');
       control.authenticated = true;
@@ -81,7 +104,7 @@ async function fixture({ hash = '', authenticated = false } = {}) {
   window.eval(source);
   const get = id => window.document.getElementById(id);
   return {
-    window, calls, control, get,
+    window, calls, control, copies, fallbackCopies, get,
     count: path => calls.filter(call => call.path === path).length,
     visible: id => !get(id).hidden,
     async close() { await window.happyDOM.close(); }
@@ -91,7 +114,7 @@ async function waitCatalog(f) {
   await until(() => f.visible('catalog') && f.get('catalogContent').querySelector('.market-card'), 'public catalog');
 }
 async function waitDistribution(f) {
-  await until(() => f.visible('workspace') && f.get('content').querySelector('h1')?.textContent === '软件分发', 'publisher distribution');
+  await until(() => f.visible('workspace') && f.get('content').querySelector('h1')?.textContent === '开发者后台', 'publisher distribution');
 }
 function clickPublish(f) { f.get('publishApp').click(); }
 function clickHash(f, hash) {
@@ -122,7 +145,7 @@ test('首次访问仅请求公开目录，显示目录并隐藏登录与工作�
   } finally { await f.close(); }
 });
 
-test('点击发布应用进入 distribution；匿名 me 401 后显示登录', async () => {
+test('点击开发者后台进入 distribution；匿名 me 401 后显示登录', async () => {
   const f = await fixture();
   try {
     await waitCatalog(f); clickPublish(f);
@@ -201,6 +224,118 @@ for (const status of [200, 401]) test(`返回目录时迟到的 me ${status} 不
     await flush();
     assert.equal(f.visible('catalog'), true); assert.equal(f.visible('auth'), false); assert.equal(f.visible('workspace'), false);
     assert.equal(f.window.location.hash, '#catalog'); assert.match(f.get('catalogContent').textContent, /目录测试软件/);
+  } finally { await f.close(); }
+});
+
+function clickAgentPrompt(f) {
+  const trigger = f.get('content').querySelector('.agent-publish-trigger');
+  assert.ok(trigger, 'AI upload action in developer dashboard'); trigger.click();
+}
+async function waitPrompt(f) {
+  await until(() => f.get('agentPublishDialog').open && f.get('agentPromptText').value && !f.get('agentPromptCopy').disabled, 'generated agent prompt');
+}
+
+test('开发者后台入口已改名，实际上传并发布动作保持', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f);
+    assert.equal(f.get('publishApp').textContent, '开发者后台');
+    assert.ok([...f.get('content').querySelectorAll('button')].some(button => button.textContent === '上传并发布'));
+    assert.match(f.get('navigation').textContent, /开发者后台/);
+  } finally { await f.close(); }
+});
+
+test('AI 上传即时打开加载窗口，CSRF授权后生成完整本站提示词并复制', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f);
+    f.window.document.cookie = 'publisher_session=must-not-be-copied'; f.get('authPassword').value = 'private-password';
+    const pending = deferred(), data = promptData(); f.control.promptOverride = () => pending.promise;
+    clickAgentPrompt(f);
+    assert.equal(f.get('agentPublishDialog').open, true, 'dialog must open before network returns');
+    assert.match(f.get('agentPromptStatus').textContent, /正在获取/);
+    assert.equal(f.get('agentPromptCopy').disabled, true); assert.equal(f.get('agentPromptText').value, '');
+    await until(() => f.count(promptPath) === 1, 'prompt POST'); pending.resolve(json(data)); await waitPrompt(f);
+    await until(() => f.copies.length === 1, 'automatic clipboard copy');
+    const text = f.get('agentPromptText').value;
+    for (const path of [data.skillPath, data.downloadPath, data.apiBase]) assert.ok(text.includes(`http://managercore.test${path}`));
+    assert.ok(text.includes(JSON.stringify({ server: 'http://managercore.test', token: data.token, expiresUtc: data.expiresUtc }, null, 2)));
+    assert.match(text, /先 GET 下载/); assert.match(text, /解包并阅读/); assert.match(text, /脚本禁止直接执行/);
+    assert.match(text, /Authorization: Bearer/); assert.match(text, /缺少安装包.*先向我询问/);
+    assert.match(text, /版本号.*大小.*SHA-256.*下载 URL/); assert.match(text, /30 分钟/);
+    assert.doesNotMatch(text, /must-not-be-copied|private-password|publisher_test|[CE]:\\/);
+    assert.equal(f.copies[0], text); assert.match(f.get('agentPromptStatus').textContent, /已复制/);
+    assert.equal(f.window.localStorage.length, 0); assert.equal(f.window.sessionStorage.length, 0);
+  } finally { await f.close(); }
+});
+
+test('HTTP无Clipboard API时尝试execCommand兼容复制', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true, clipboard: 'missing' });
+  try {
+    await waitDistribution(f); f.control.fallbackCopyResult = true; clickAgentPrompt(f); await waitPrompt(f);
+    await until(() => f.fallbackCopies.length === 1, 'fallback copy');
+    assert.equal(f.fallbackCopies[0], f.get('agentPromptText').value);
+    assert.match(f.get('agentPromptStatus').textContent, /已复制/);
+    assert.equal(f.get('agentPublishDialog').querySelector('.copy-fallback'), null, 'temporary copying field is removed');
+  } finally { await f.close(); }
+});
+
+test('全部复制渠道失败明确手动复制，点击复制可以重试', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true, clipboard: 'reject' });
+  try {
+    await waitDistribution(f); clickAgentPrompt(f); await waitPrompt(f);
+    await until(() => f.get('agentPromptStatus').textContent.includes('手动复制'), 'manual copy guidance');
+    assert.equal(f.get('agentPromptCopy').textContent, '复制提示词'); assert.doesNotMatch(f.get('agentPromptStatus').textContent, /已复制/);
+    assert.equal(f.get('agentPromptText').readOnly, true); assert.ok(f.get('agentPromptText').value);
+    f.control.fallbackCopyResult = true; f.get('agentPromptCopy').click();
+    await until(() => f.get('agentPromptStatus').textContent.includes('已复制'), 'retry copy succeeds');
+    assert.equal(f.fallbackCopies.length, 2); assert.equal(f.count(promptPath), 1, 'copy retry does not mint an unnecessary new token');
+  } finally { await f.close(); }
+});
+
+test('授权接口401返回登录，无令牌或复制成功假象', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f); f.control.authenticated = false; clickAgentPrompt(f);
+    await until(() => f.visible('auth'), 'prompt authorization expired');
+    assert.equal(f.get('agentPublishDialog').open, false); assert.equal(f.get('agentPromptText').value, '');
+    assert.equal(f.copies.length, 0); assert.equal(f.fallbackCopies.length, 0);
+  } finally { await f.close(); }
+});
+
+test('授权接口失败显示实际错误并可重新生成', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f); f.control.promptOverride = () => json({ detail: '暂时无法创建授权' }, 503); clickAgentPrompt(f);
+    await until(() => f.get('agentPromptStatus').textContent.includes('暂时无法创建授权'), 'prompt API error');
+    assert.equal(f.get('agentPromptText').value, ''); assert.equal(f.get('agentPromptCopy').disabled, true); assert.equal(f.copies.length, 0);
+    f.control.promptOverride = null; f.get('agentPromptRetry').click(); await waitPrompt(f);
+    await until(() => f.copies.length === 1, 'retry generation succeeds'); assert.equal(f.count(promptPath), 2);
+  } finally { await f.close(); }
+});
+
+for (const invalid of ['missing-token', 'offsite-url']) test(`授权资料${invalid}不生成或复制提示词`, async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f); const data = promptData(); if (invalid === 'missing-token') delete data.token; else data.downloadPath = 'https://outside.invalid/skill.zip';
+    f.control.promptOverride = () => json(data); clickAgentPrompt(f);
+    await until(() => !f.get('agentPromptRetry').disabled, 'invalid authorization rejected');
+    assert.equal(f.get('agentPromptText').value, ''); assert.equal(f.get('agentPromptCopy').disabled, true); assert.equal(f.get('agentPromptField').hidden, true);
+    assert.equal(f.copies.length, 0); assert.doesNotMatch(f.get('agentPromptStatus').textContent, /已复制/);
+  } finally { await f.close(); }
+});
+
+test('关闭窗口立即清除提示词，迟到授权响应不恢复令牌', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f); clickAgentPrompt(f); await waitPrompt(f);
+    f.get('agentPublishDialog').querySelector('[data-close]').click(); await flush(); assert.equal(f.get('agentPromptText').value, '');
+    const pending = deferred(); f.control.promptOverride = () => pending.promise; clickAgentPrompt(f);
+    await until(() => f.count(promptPath) === 2, 'second pending authorization');
+    f.window.location.hash = '#catalog'; await waitCatalog(f);
+    pending.resolve(json(promptData())); await flush();
+    assert.equal(f.get('agentPublishDialog').open, false); assert.equal(f.get('agentPromptText').value, '');
+    assert.equal(f.copies.length, 1); assert.equal(f.visible('catalog'), true);
   } finally { await f.close(); }
 });
 

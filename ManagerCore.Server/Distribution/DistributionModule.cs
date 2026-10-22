@@ -18,13 +18,13 @@ public static class DistributionModule
             var releases = (await db.Releases.AsNoTracking().ToArrayAsync()).GroupBy(x => x.SoftwareId)
                 .ToDictionary(x => x.Key, x => x.MaxBy(r => Version.Parse(r.Version))!);
             var publishers = await db.Users.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.UserName);
-            return Results.Ok(new { items = software.Select(x => new { x.Id, x.Name, x.Description, publisher = publishers.GetValueOrDefault(x.OwnerId), release = releases.TryGetValue(x.Id, out var latest) ? View(latest) : null }) });
+            return Results.Ok(new { items = software.Select(x => new { x.Id, x.Name, x.Description, publisher = publishers.GetValueOrDefault(x.OwnerId), release = releases.TryGetValue(x.Id, out var latest) ? ReleaseView(latest) : null }) });
         }).AllowAnonymous();
         group.MapGet("/software/{id:guid}/releases", async (Guid id, HttpContext http, PlatformDbContext db) =>
         {
             if (!await Owns(db, http, id)) return Results.NotFound();
             var releases = await db.Releases.AsNoTracking().Where(x => x.SoftwareId == id).ToArrayAsync();
-            return Results.Ok(new { items = releases.OrderByDescending(x => Version.Parse(x.Version)).Select(View) });
+            return Results.Ok(new { items = releases.OrderByDescending(x => Version.Parse(x.Version)).Select(ReleaseView) });
         });
         group.MapPost("/software/{id:guid}/releases", async (Guid id, HttpContext http, PlatformDbContext db, PackageStorage storage, CancellationToken token) =>
         {
@@ -43,5 +43,5 @@ public static class DistributionModule
         }).AllowAnonymous();
     }
     private static Task<bool> Owns(PlatformDbContext db, HttpContext http, Guid id) => db.Software.AnyAsync(x => x.Id == id && x.OwnerId == http.User.OwnerId());
-    private static object View(SoftwareRelease x) => new { x.Id, x.SoftwareId, x.Version, x.FileName, x.Size, x.Sha256, x.PublishedUtc, downloadUrl = $"/api/v1/distribution/releases/{x.Id}/download" };
+    internal static object ReleaseView(SoftwareRelease x) => new { x.Id, x.SoftwareId, x.Version, x.FileName, x.Size, x.Sha256, x.PublishedUtc, downloadUrl = $"/api/v1/distribution/releases/{x.Id}/download" };
 }

@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.4.0', [switch]$SideBySide)
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.5.0', [switch]$SideBySide)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Deployment.Common.ps1')
@@ -18,7 +18,7 @@ $null = New-Item -ItemType Directory -Path $output -Force
 try {
     & dotnet publish (Join-Path $repository 'ManagerCore.Server\ManagerCore.Server.csproj') -c Release -r win-x64 --self-contained true '-p:PublishSingleFile=true' '-p:IncludeNativeLibrariesForSelfExtract=true' '-p:DebugType=None' "-p:Version=$Version" "-p:InformationalVersion=$Version" -o $output
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
-    foreach ($name in @('scripts', 'docs', 'README.md')) {
+    foreach ($name in @('scripts', 'docs', 'skills', 'README.md')) {
         $source = Join-Path $repository $name
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $output -Recurse -Force }
     }

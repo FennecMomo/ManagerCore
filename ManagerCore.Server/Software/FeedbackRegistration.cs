@@ -1,7 +1,5 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using ManagerCore.Server.Feedback;
 using ManagerCore.Server.Platform;
 using Microsoft.AspNetCore.DataProtection;
@@ -27,8 +25,8 @@ public sealed partial class FeedbackRegistration(IDataProtectionProvider protect
     }
     public static async Task<IResult> Issue(RegistrationInput input, HttpContext http, PlatformDbContext db, FeedbackRegistration registration)
     {
-        var key = input.SoftwareKey?.Trim().ToLowerInvariant();
-        if (key is null || !KeyPattern().IsMatch(key) || string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > 100)
+        var validKey = SoftwareIdentity.TryNormalizeKey(input.SoftwareKey, out var key);
+        if (!validKey || string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > 100)
             return Api.Error(400, "稳定标识须为 3–100 位字母、数字、点、下划线或连字符；名称为 1–100 字。");
         var owner = http.User.OwnerId();
         var existing = await db.Software.AsNoTracking().SingleOrDefaultAsync(x => x.OwnerId == owner && x.SoftwareKey == key);
@@ -39,7 +37,7 @@ public sealed partial class FeedbackRegistration(IDataProtectionProvider protect
             if ((target.SoftwareKey is not null && target.SoftwareKey != key) || (existing is not null && existing.Id != requested)) return Api.Error(409, "稳定标识已绑定其他软件。");
             existing = target;
         }
-        var id = existing?.Id ?? new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("ManagerCore.Software.v1:" + owner + ":" + key)).AsSpan(0, 16));
+        var id = existing?.Id ?? SoftwareIdentity.IdFor(owner, key);
         var grant = new RegistrationGrant(owner, id, key, existing?.Name ?? input.Name.Trim());
         return Results.Ok(new { softwareId = id, softwareKey = key, registrationToken = registration.Protect(grant), registered = existing is not null });
     }
@@ -56,6 +54,4 @@ public sealed partial class FeedbackRegistration(IDataProtectionProvider protect
         if (await db.Software.AnyAsync(x => x.OwnerId == grant.OwnerId && x.SoftwareKey == grant.SoftwareKey && x.Id != id, token)) throw new FeedbackException(409, "稳定标识已绑定其他软件。");
         return software;
     }
-    [GeneratedRegex("^[a-z0-9][a-z0-9._-]{2,99}$")]
-    private static partial Regex KeyPattern();
 }

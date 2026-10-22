@@ -1,4 +1,5 @@
 using ManagerCore.Server.Accounts;
+using ManagerCore.Server.AgentPublishing;
 using ManagerCore.Server.Distribution;
 using ManagerCore.Server.Feedback;
 using ManagerCore.Server.Platform;
@@ -78,6 +79,7 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("account", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
 });
 builder.Services.AddSingleton<FeedbackRegistration>();
+builder.Services.AddAgentPublishing();
 builder.Services.AddFeedbackModule().AddDistributionModule();
 var app = builder.Build();
 _ = app.Services.GetRequiredService<DataDirectoryLease>();
@@ -120,8 +122,8 @@ app.Use(async (http, next) =>
     catch (DbUpdateException ex) when (!http.Response.HasStarted && ex.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 3 or 8 or 10 or 13 or 14 }) { app.Logger.LogError(ex, "数据库存储不可用。"); await Api.Error(507, "数据库存储暂时不可用。").ExecuteAsync(http); }
 });
 app.UseDefaultFiles(); app.UseStaticFiles(); app.UseAuthentication(); app.UseAuthorization(); app.UseRateLimiter();
-app.MapAccounts(); app.MapSoftware(); app.MapFeedbackModule(); app.MapDistributionModule();
-app.MapGet("/api/v1/capabilities", () => Results.Ok(new { name = "ManagerCore", version = ServerVersion.Current, software = true, feedback = true, distribution = DistributionModule.Enabled, feedbackRules = new { maxAttachments = 10, maxImageBytes = 10L * 1024 * 1024, maxOtherBytes = 25L * 1024 * 1024, maxTotalBytes = FeedbackRules.MaxTotalBytes, extensions = FeedbackRules.Images.Concat(FeedbackRules.Others).Order() } }));
+app.MapAgentPublishing(); app.MapAccounts(); app.MapSoftware(); app.MapFeedbackModule(); app.MapDistributionModule();
+app.MapGet("/api/v1/capabilities", () => Results.Ok(new { name = "ManagerCore", version = ServerVersion.Current, software = true, feedback = true, distribution = DistributionModule.Enabled, agentPublishing = true, feedbackRules = new { maxAttachments = 10, maxImageBytes = 10L * 1024 * 1024, maxOtherBytes = 25L * 1024 * 1024, maxTotalBytes = FeedbackRules.MaxTotalBytes, extensions = FeedbackRules.Images.Concat(FeedbackRules.Others).Order() } }));
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
 app.MapGet("/health/ready", async (PlatformDbContext db) => await db.Database.CanConnectAsync() ? Results.Ok(new { status = "ready", version = ServerVersion.Current }) : Results.StatusCode(503));
 await app.RunAsync();
