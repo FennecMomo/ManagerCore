@@ -11,6 +11,7 @@ public static class FeedbackModule
     public static IServiceCollection AddFeedbackModule(this IServiceCollection services) => services.AddSingleton<AttachmentStorage>().AddSingleton<FeedbackWriteGate>();
     public static void MapFeedbackModule(this WebApplication app)
     {
+        app.MapFeedbackSoftwareCatalog();
         var publicApi = app.MapGroup("/api/v1/feedback");
         publicApi.MapPost("/", Submit);
         publicApi.MapGet("/{id:guid}", async (Guid id, HttpContext http, PlatformDbContext db) =>
