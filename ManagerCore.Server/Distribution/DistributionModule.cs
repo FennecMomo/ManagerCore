@@ -1,4 +1,5 @@
 using ManagerCore.Server.Platform;
+using ManagerCore.Server.Accounts;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Net.Http.Headers;
@@ -17,8 +18,13 @@ public static class DistributionModule
             var software = await db.Software.AsNoTracking().Where(x => x.IsListed).OrderBy(x => x.Name).ToArrayAsync();
             var releases = (await db.Releases.AsNoTracking().ToArrayAsync()).GroupBy(x => x.SoftwareId)
                 .ToDictionary(x => x.Key, x => x.MaxBy(r => Version.Parse(r.Version))!);
-            var publishers = await db.Users.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.UserName);
-            return Results.Ok(new { items = software.Select(x => new { x.Id, x.Name, x.Description, publisher = publishers.GetValueOrDefault(x.OwnerId), release = releases.TryGetValue(x.Id, out var latest) ? ReleaseView(latest) : null }) });
+            var publishers = await DeveloperProfiles.ReadPublishersAsync(db);
+            return Results.Ok(new { items = software.Select(x => new
+            {
+                x.Id, x.Name, x.Description, publisher = publishers.GetValueOrDefault(x.OwnerId)?.DisplayName,
+                publisherId = x.OwnerId, publisherAvatarUrl = publishers.GetValueOrDefault(x.OwnerId)?.AvatarUrl,
+                release = releases.TryGetValue(x.Id, out var latest) ? ReleaseView(latest) : null
+            }) });
         }).AllowAnonymous();
         group.MapGet("/software/{id:guid}/releases", async (Guid id, HttpContext http, PlatformDbContext db) =>
         {

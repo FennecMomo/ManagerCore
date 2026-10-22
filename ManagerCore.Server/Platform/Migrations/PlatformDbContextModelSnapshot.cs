@@ -17,6 +17,41 @@ namespace ManagerCore.Server.Platform.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.12");
 
+            modelBuilder.Entity("ManagerCore.Server.Accounts.DeveloperProfile", b =>
+                {
+                    b.Property<string>("OwnerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AvatarContentType")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("AvatarData")
+                        .HasColumnType("BLOB");
+
+                    b.Property<string>("AvatarRevision")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Bio")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ContactEmail")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Nickname")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Website")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("OwnerId");
+
+                    b.ToTable("DeveloperProfiles");
+                });
+
             modelBuilder.Entity("ManagerCore.Server.Distribution.SoftwareRelease", b =>
                 {
                     b.Property<Guid>("Id")
@@ -399,6 +434,15 @@ namespace ManagerCore.Server.Platform.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("ManagerCore.Server.Accounts.DeveloperProfile", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithOne()
+                        .HasForeignKey("ManagerCore.Server.Accounts.DeveloperProfile", "OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ManagerCore.Server.Distribution.SoftwareRelease", b =>

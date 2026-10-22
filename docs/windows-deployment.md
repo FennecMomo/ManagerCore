@@ -1,16 +1,16 @@
 # Windows 部署、升级与恢复
 
-ManagerCore 0.4.0 提供 Windows x64 自包含包和 Windows PowerShell 5.1 脚本。固定服务名为 `ManagerCore`，固定程序目录 `%ProgramFiles%\ManagerCore`，默认数据目录 `%ProgramData%\ManagerCore`，默认端口 `5088`。服务使用 `NT AUTHORITY\LocalService`，延迟自动启动；入站防火墙仅允许 Private 网络的 LocalSubnet 来源。实际服务注册、ACL、防火墙和重启效果必须在管理员环境验收。
+ManagerCore 0.7.0 提供 Windows x64 自包含包和 Windows PowerShell 5.1 脚本。固定服务名为 `ManagerCore`，固定程序目录 `%ProgramFiles%\ManagerCore`，默认数据目录 `%ProgramData%\ManagerCore`，默认端口 `5088`。服务使用 `NT AUTHORITY\LocalService`，延迟自动启动；入站防火墙仅允许 Private 网络的 LocalSubnet 来源。实际服务注册、ACL、防火墙和重启效果必须在管理员环境验收。
 
 ## 发布包
 
 在源代码目录执行：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1 -Version 0.4.0
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1 -Version 0.7.0
 ```
 
-输出目录 `dist\ManagerCore-win-x64`，ZIP 为 `dist\ManagerCore-0.4.0-win-x64.zip`。包内 `ManagerCore.package.json` 记录产品名、版本、全部文件大小和 SHA-256。安装脚本逐项校验，拒绝包内未列出的文件、越界路径和重解析点。发布脚本覆盖旧输出前也校验包标记；无标记的非空输出需要人工检查后另行移动，不能盲删。
+输出目录 `dist\ManagerCore-win-x64`，ZIP 为 `dist\ManagerCore-0.7.0-win-x64.zip`。包内 `ManagerCore.package.json` 记录产品名、版本、全部文件大小和 SHA-256。安装脚本逐项校验，拒绝包内未列出的文件、越界路径和重解析点。发布脚本覆盖旧输出前也校验包标记；无标记的非空输出需要人工检查后另行移动，不能盲删。
 
 ## 安装或升级
 
@@ -24,7 +24,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\Packages\ManagerCore\scr
 
 升级执行同一命令。脚本先停止此服务，将现有**完整程序与完整数据**备份到 `%ProgramData%\ManagerCoreBackups\时间-唯一编号`，保留原配置和数据，再替换属于此包的程序文件。它以 LocalService 身份创建/更新服务，授予程序读取执行权限与专用数据目录修改权限，设置防火墙并启动。只有服务处于 Running、监听端口所属 PID与服务一致、`/health/ready` 返回预期版本且延迟启动设置核对通过，才输出 `SERVICE_READY`。这证明本机启动成功，第二台设备可用和重启后可用仍需单独测试。
 
-失败会报告备份位置并尽量将服务留在停止状态；不要自行用旧程序打开新数据库。完整数据目录包含数据库及其 SQLite sidecar、附件、密钥和凭证保护资料；不能仅复制数据库主文件或仅换回旧 EXE。
+失败会报告备份位置并尽量将服务留在停止状态；不要自行用旧程序打开新数据库。完整数据目录包含数据库及其 SQLite sidecar、头像与个人资料、附件、密钥和凭证保护资料；不能仅复制数据库主文件或仅换回旧 EXE。
 
 ## 配置与普通启动
 

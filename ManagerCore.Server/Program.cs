@@ -68,6 +68,7 @@ builder.Services.ConfigureApplicationCookie(options =>
 });
 builder.Services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
 builder.Services.AddAuthorization();
+builder.Services.AddDeveloperProfiles();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
 builder.Services.AddSingleton<FeedbackRegistration>();
 builder.Services.AddAgentPublishing();
@@ -110,7 +111,7 @@ app.Use(async (http, next) =>
     catch (DbUpdateException ex) when (!http.Response.HasStarted && ex.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 3 or 8 or 10 or 13 or 14 }) { app.Logger.LogError(ex, "数据库存储不可用。"); await Api.Error(507, "数据库存储暂时不可用。").ExecuteAsync(http); }
 });
 app.UseDefaultFiles(); app.UseStaticFiles(); app.UseAuthentication(); app.UseAuthorization();
-app.MapAgentPublishing(); app.MapAccounts(); app.MapSoftware(); app.MapFeedbackModule(); app.MapDistributionModule();
+app.MapAgentPublishing(); app.MapAccounts(); app.MapDeveloperProfiles(); app.MapSoftware(); app.MapFeedbackModule(); app.MapDistributionModule();
 app.MapGet("/api/v1/capabilities", () => Results.Ok(new { name = "ManagerCore", version = ServerVersion.Current, software = true, feedback = true, distribution = DistributionModule.Enabled, agentPublishing = true, feedbackRules = new { maxAttachments = 10, maxImageBytes = 10L * 1024 * 1024, maxOtherBytes = 25L * 1024 * 1024, maxTotalBytes = FeedbackRules.MaxTotalBytes, extensions = FeedbackRules.Images.Concat(FeedbackRules.Others).Order() } }));
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
 app.MapGet("/health/ready", async (PlatformDbContext db) => await db.Database.CanConnectAsync() ? Results.Ok(new { status = "ready", version = ServerVersion.Current }) : Results.StatusCode(503));

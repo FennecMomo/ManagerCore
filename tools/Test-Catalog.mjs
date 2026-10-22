@@ -11,6 +11,7 @@ const source = await readFile(new URL('../ManagerCore.Server/wwwroot/app.js', im
 const marketPath = '/api/v1/distribution/market';
 const mePath = '/api/v1/account/me';
 const promptPath = '/api/v1/browser/agent-publish/prompt';
+const defaultUser = { id: 'publisher-test-id', username: 'publisher_test', nickname: '', displayName: 'publisher_test', bio: '', contactEmail: '', website: '', avatarUrl: null };
 function promptData() {
   return {
     token: 'unit-test-agent-publish-token', expiresUtc: null,
@@ -25,7 +26,7 @@ const software = {
   createdUtc: '2026-10-22T00:00:00Z', updatedUtc: '2026-10-22T00:00:00Z'
 };
 const publicItem = {
-  ...software, publisher: 'publisher_test',
+  ...software, publisher: 'publisher_test', publisherId: defaultUser.id, publisherAvatarUrl: null,
   release: { kind: 'package', version: '1.2.3', fileName: 'catalog-test.zip', size: 1024, downloadUrl: '/api/v1/distribution/downloads/test-package' }
 };
 const linkRelease = { kind: 'link', version: '2.0.0', url: 'https://apps.example.test/catalog', downloadUrl: 'https://apps.example.test/catalog', publishedUtc: '2026-10-22T00:00:00Z' };
@@ -48,7 +49,7 @@ async function until(predicate, description) {
 async function flush() {
   for (let attempt = 0; attempt < 6; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
 }
-async function fixture({ hash = '', authenticated = false, clipboard = 'success', marketItems = [publicItem], releases = [] } = {}) {
+async function fixture({ hash = '', authenticated = false, clipboard = 'success', marketItems = [publicItem], releases = [], user = defaultUser } = {}) {
   const window = new Window({
     url: `http://managercore.test/${hash}`,
     settings: {
@@ -59,8 +60,11 @@ async function fixture({ hash = '', authenticated = false, clipboard = 'success'
       suppressInsecureJavaScriptEnvironmentWarning: true
     }
   });
-  const calls = [], copies = [], fallbackCopies = [];
-  const control = { authenticated, meOverride: null, promptOverride: null, fallbackCopyResult: false, marketItems, releases: [...releases] };
+  const calls = [], copies = [], fallbackCopies = [], objectUrls = [], revokedUrls = [];
+  const control = { authenticated, meOverride: null, promptOverride: null, profileOverride: null, avatarOverride: null, avatarRevision: 0, fallbackCopyResult: false, marketItems: structuredClone(marketItems), releases: [...releases], user: structuredClone(user) };
+  const updatePublisher = () => { control.marketItems = control.marketItems.map(item => item.publisherId === control.user.id ? { ...item, publisher: control.user.displayName, publisherAvatarUrl: control.user.avatarUrl } : item); };
+  Object.defineProperty(window.URL, 'createObjectURL', { configurable: true, value: file => { const url = `blob:http://managercore.test/avatar-${objectUrls.length + 1}`; objectUrls.push({ url, file }); return url; } });
+  Object.defineProperty(window.URL, 'revokeObjectURL', { configurable: true, value: url => { revokedUrls.push(url); } });
   Object.defineProperty(window.navigator, 'clipboard', {
     configurable: true,
     value: clipboard === 'missing' ? undefined : { async writeText(text) { if (clipboard === 'reject') throw new Error('clipboard unavailable'); copies.push(text); } }
@@ -79,7 +83,7 @@ async function fixture({ hash = '', authenticated = false, clipboard = 'success'
     if (path === marketPath) return json({ items: control.marketItems });
     if (path === mePath) {
       if (control.meOverride) return control.meOverride();
-      return control.authenticated ? json({ id: 'publisher-test-id', username: 'publisher_test' }) : json({ detail: '请先登录。' }, 401);
+      return control.authenticated ? json(control.user) : json({ detail: '请先登录。' }, 401);
     }
     if (path === promptPath) {
       assert.equal(method, 'POST'); assert.equal(options.headers['X-CSRF-Token'], undefined);
@@ -89,13 +93,25 @@ async function fixture({ hash = '', authenticated = false, clipboard = 'success'
     if (path === '/api/v1/account/login' || path === '/api/v1/account/register') {
       assert.equal(options.headers['X-CSRF-Token'], undefined);
       control.authenticated = true;
-      return json({ id: 'publisher-test-id', username: 'publisher_test' });
+      return json(control.user);
     }
     if (path === '/api/v1/account/logout') {
       assert.equal(options.headers['X-CSRF-Token'], undefined);
       control.authenticated = false;
       return json({ ok: true });
     }
+    if (path === '/api/v1/account/profile') {
+      assert.equal(method, 'PATCH'); if (control.profileOverride) return control.profileOverride();
+      const input = JSON.parse(options.body); control.user = { ...control.user, ...input, displayName: input.nickname || control.user.username }; updatePublisher(); return json(control.user);
+    }
+    if (path === '/api/v1/account/avatar') {
+      if (control.avatarOverride) return control.avatarOverride();
+      if (method === 'POST') { assert.ok(options.body instanceof window.FormData); assert.ok(options.body.get('avatar')); control.user.avatarUrl = `/api/v1/developers/${control.user.id}/avatar?v=${++control.avatarRevision}`; }
+      else { assert.equal(method, 'DELETE'); control.user.avatarUrl = null; }
+      updatePublisher(); return json(control.user);
+    }
+    if (path === '/api/v1/manage/feedback/stats') return json({ total: 0, pendingReview: 0, accepted: 0, rejected: 0, completed: 0, userClosed: 0 });
+    if (path === '/api/v1/manage/feedback') return json({ items: [], total: 0, page: 1, pageSize: 5 });
     if (path === '/api/v1/software') return json({ items: [software] });
     if (path === '/api/v1/distribution/software/test-software/releases') {
       if (method === 'GET') return json({ items: control.releases });
@@ -114,10 +130,10 @@ async function fixture({ hash = '', authenticated = false, clipboard = 'success'
   window.eval(source);
   const get = id => window.document.getElementById(id);
   return {
-    window, calls, control, copies, fallbackCopies, get,
+    window, calls, control, copies, fallbackCopies, objectUrls, revokedUrls, get,
     count: path => calls.filter(call => call.path === path).length,
     visible: id => !get(id).hidden,
-    async close() { await window.happyDOM.close(); }
+    async close() { window.dispatchEvent(new window.Event('pagehide')); await window.happyDOM.close(); }
   };
 }
 async function waitCatalog(f) {
@@ -424,6 +440,134 @@ test('混合版本历史按访问地址和安装包显示对应操作', async ()
     assert.match(rows[0].textContent, /访问地址/); assert.equal(rows[0].querySelector('a').textContent, '访问应用');
     assert.match(rows[1].textContent, /catalog-test.zip/); assert.equal(rows[1].querySelector('a').textContent, '下载安装包');
     assert.doesNotMatch(f.get('content').querySelector('.release-history').textContent, /undefined|NaN/);
+  } finally { await f.close(); }
+});
+
+async function waitAccount(f) { await until(() => f.visible('workspace') && f.get('profileForm'), 'account profile editor'); }
+function submitProfile(f, values) {
+  const form = f.get('profileForm'); for (const [name, value] of Object.entries(values)) form.elements.namedItem(name).value = value;
+  form.dispatchEvent(new f.window.Event('submit', { bubbles: true, cancelable: true }));
+}
+function chooseAvatar(f, name = 'avatar.png', content = 'mock-image', type = 'image/png') {
+  const file = new f.window.File([content], name, { type }), transfer = new f.window.DataTransfer(); transfer.items.add(file);
+  const input = f.get('content').querySelector('input[name=avatar]'); input.files = transfer.files; input.dispatchEvent(new f.window.Event('change')); return file;
+}
+
+test('个人资料显示昵称头像，登录用户名只读，概览同步使用昵称头像', async () => {
+  const user = { ...defaultUser, nickname: '小林', displayName: '小林', bio: '开发实用软件', contactEmail: 'lin@example.test', website: 'https://lin.example.test', avatarUrl: '/api/v1/developers/publisher-test-id/avatar?v=3' };
+  const f = await fixture({ hash: '#account', authenticated: true, user });
+  try {
+    await waitAccount(f); assert.equal(f.get('headerUsername').textContent, '小林'); assert.equal(f.get('sidebarUsername').textContent, '小林');
+    assert.equal(f.get('headerAvatar').querySelector('img').getAttribute('src'), user.avatarUrl);
+    const username = f.get('content').querySelector('input[name=username]'); assert.equal(username.value, defaultUser.username); assert.equal(username.readOnly, true);
+    for (const [name, max] of [['nickname', 40], ['bio', 500], ['contactEmail', 200], ['website', 500]]) { assert.equal(f.get('profileForm').elements.namedItem(name).value, user[name]); assert.equal(f.get('profileForm').elements.namedItem(name).maxLength, max); }
+    clickHash(f, '#overview'); await until(() => f.get('content').querySelector('[data-user-greeting]'), 'profile greeting');
+    assert.match(f.get('content').querySelector('[data-user-greeting]').textContent, /你好，小林/);
+    assert.equal(f.get('content').querySelector('[data-user-greeting] img').getAttribute('src'), user.avatarUrl);
+  } finally { await f.close(); }
+});
+
+test('市场作者行显示发布者昵称头像，未上传时使用昵称字母', async () => {
+  const image = '/api/v1/developers/publisher-test-id/avatar?v=2';
+  const f = await fixture({ marketItems: [{ ...publicItem, publisher: '林开发者', publisherAvatarUrl: image }, { ...publicItem, id: 'second-app', publisher: 'Beta开发者', publisherAvatarUrl: null }] });
+  try {
+    await waitCatalog(f); const rows = f.get('catalogContent').querySelectorAll('.market-publisher');
+    assert.match(rows[0].textContent, /林开发者/); assert.equal(rows[0].querySelector('img').getAttribute('src'), image);
+    assert.equal(rows[0].dataset.publisherId, defaultUser.id); assert.equal(rows[1].querySelector('img'), null); assert.equal(rows[1].querySelector('.avatar').textContent, 'B');
+  } finally { await f.close(); }
+});
+
+test('保存资料PATCH完整字段并即时同步，刷新接口与市场保留新昵称', async () => {
+  let f = await fixture({ hash: '#account', authenticated: true });
+  try {
+    await waitAccount(f);
+    const values = { nickname: '新昵称', bio: '发布一些好用的工具', contactEmail: 'hello@example.test', website: 'https://profile.example.test' };
+    submitProfile(f, values); await until(() => f.get('headerUsername').textContent === values.nickname, 'profile saved');
+    const call = f.calls.find(call => call.path === '/api/v1/account/profile'); assert.equal(call.method, 'PATCH'); assert.deepEqual(JSON.parse(call.body), values); assert.equal(call.credentials, 'same-origin');
+    assert.equal(f.get('sidebarUsername').textContent, values.nickname); assert.equal(f.get('profileDisplayName').textContent, values.nickname);
+    assert.equal(f.get('content').querySelector('input[name=username]').value, defaultUser.username); assert.equal(f.count('/api/v1/account/login'), 0);
+    clickHash(f, '#catalog'); await waitCatalog(f); assert.match(f.get('catalogContent').querySelector('.market-publisher').textContent, /新昵称/);
+    const saved = structuredClone(f.control.user); await f.close(); f = await fixture({ hash: '#account', authenticated: true, user: saved }); await waitAccount(f);
+    for (const [name, value] of Object.entries(values)) assert.equal(f.get('profileForm').elements.namedItem(name).value, value);
+    assert.equal(f.get('headerUsername').textContent, values.nickname);
+  } finally { await f.close(); }
+});
+
+test('资料保存失败保留所有输入和原显示，可直接重试', async () => {
+  const f = await fixture({ hash: '#account', authenticated: true });
+  try {
+    await waitAccount(f); f.control.profileOverride = () => json({ detail: '资料暂时无法保存' }, 503);
+    const values = { nickname: '未保存昵称', bio: '保留输入的简介', contactEmail: 'draft@example.test', website: 'https://draft.example.test' }; submitProfile(f, values);
+    await until(() => !f.get('profileDetailsError').hidden, 'profile save failure'); assert.match(f.get('profileDetailsError').textContent, /资料暂时无法保存/);
+    for (const [name, value] of Object.entries(values)) assert.equal(f.get('profileForm').elements.namedItem(name).value, value);
+    assert.equal(f.get('headerUsername').textContent, defaultUser.username); assert.doesNotMatch(f.get('toast').textContent, /已保存/);
+    f.control.profileOverride = null; submitProfile(f, {}); await until(() => f.get('headerUsername').textContent === values.nickname, 'profile retry');
+  } finally { await f.close(); }
+});
+
+test('清空昵称恢复用户名显示，保持真实登录字段不变', async () => {
+  const f = await fixture({ hash: '#account', authenticated: true, user: { ...defaultUser, nickname: '旧昵称', displayName: '旧昵称' } });
+  try {
+    await waitAccount(f); submitProfile(f, { nickname: '' }); await until(() => f.get('headerUsername').textContent === defaultUser.username, 'nickname fallback');
+    assert.equal(f.get('profileDisplayName').textContent, defaultUser.username); assert.equal(f.get('content').querySelector('input[name=username]').value, defaultUser.username);
+    assert.equal(f.get('headerAvatar').textContent, 'P');
+  } finally { await f.close(); }
+});
+
+test('头像本地预览后multipart上传，即时同步并清理ObjectURL，刷新保持头像', async () => {
+  let f = await fixture({ hash: '#account', authenticated: true });
+  try {
+    await waitAccount(f); f.get('profileForm').elements.namedItem('bio').value = '尚未保存的简介';
+    const file = chooseAvatar(f); const objectUrl = f.objectUrls[0].url;
+    assert.equal(f.get('profileAvatarPreview').querySelector('img').getAttribute('src'), objectUrl); assert.equal(f.get('headerAvatar').querySelector('img'), null);
+    f.get('profileAvatarUpload').click(); await until(() => f.get('headerAvatar').querySelector('img'), 'avatar upload');
+    const call = f.calls.find(call => call.path === '/api/v1/account/avatar'); assert.equal(call.method, 'POST'); assert.ok(call.body instanceof f.window.FormData); assert.equal(call.body.get('avatar').name, file.name); assert.equal(call.headers['Content-Type'], undefined);
+    assert.equal(f.get('sidebarAvatar').querySelector('img').getAttribute('src'), f.control.user.avatarUrl); assert.ok(f.revokedUrls.includes(objectUrl));
+    assert.equal(f.get('profileForm').elements.namedItem('bio').value, '尚未保存的简介'); assert.equal(f.count('/api/v1/account/login'), 0);
+    const saved = structuredClone(f.control.user); await f.close(); f = await fixture({ hash: '#account', authenticated: true, user: saved }); await waitAccount(f);
+    assert.equal(f.get('profileAvatarPreview').querySelector('img').getAttribute('src'), saved.avatarUrl);
+  } finally { await f.close(); }
+});
+
+test('头像上传失败保留预览与选择，修复接口后可重试', async () => {
+  const f = await fixture({ hash: '#account', authenticated: true });
+  try {
+    await waitAccount(f); f.control.avatarOverride = () => json({ detail: '头像上传失败' }, 503); chooseAvatar(f); const objectUrl = f.objectUrls[0].url;
+    f.get('profileAvatarUpload').click(); await until(() => !f.get('profileAvatarError').hidden, 'avatar upload failure');
+    assert.match(f.get('profileAvatarError').textContent, /头像上传失败/); assert.equal(f.get('profileAvatarPreview').querySelector('img').getAttribute('src'), objectUrl);
+    assert.equal(f.revokedUrls.includes(objectUrl), false); assert.equal(f.get('headerAvatar').querySelector('img'), null); assert.doesNotMatch(f.get('toast').textContent, /已上传/);
+    f.control.avatarOverride = null; f.get('profileAvatarUpload').click(); await until(() => f.get('headerAvatar').querySelector('img'), 'avatar upload retry'); assert.ok(f.revokedUrls.includes(objectUrl));
+  } finally { await f.close(); }
+});
+
+test('移除头像使用DELETE并立即回退昵称字母，刷新保持移除结果', async () => {
+  let f = await fixture({ hash: '#account', authenticated: true, user: { ...defaultUser, nickname: '林开发者', displayName: '林开发者', avatarUrl: '/api/v1/developers/publisher-test-id/avatar?v=2' } });
+  try {
+    await waitAccount(f); f.get('profileForm').elements.namedItem('bio').value = '尚未保存的输入'; f.get('profileAvatarRemove').click();
+    await until(() => !f.get('headerAvatar').querySelector('img'), 'avatar deletion');
+    const call = f.calls.find(call => call.path === '/api/v1/account/avatar'); assert.equal(call.method, 'DELETE'); assert.equal(call.body, undefined);
+    assert.equal(f.get('profileAvatarPreview').textContent, '林'); assert.equal(f.get('profileForm').elements.namedItem('bio').value, '尚未保存的输入');
+    const saved = structuredClone(f.control.user); await f.close(); f = await fixture({ hash: '#account', authenticated: true, user: saved }); await waitAccount(f);
+    assert.equal(f.get('profileAvatarPreview').querySelector('img'), null); assert.equal(f.get('headerUsername').textContent, '林开发者');
+  } finally { await f.close(); }
+});
+
+test('移除头像失败不清空已保存头像或假报成功', async () => {
+  const image = '/api/v1/developers/publisher-test-id/avatar?v=2', f = await fixture({ hash: '#account', authenticated: true, user: { ...defaultUser, avatarUrl: image } });
+  try {
+    await waitAccount(f); f.control.avatarOverride = () => json({ detail: '移除失败，请重试' }, 503); f.get('profileAvatarRemove').click();
+    await until(() => !f.get('profileAvatarError').hidden, 'avatar removal failure'); assert.equal(f.get('headerAvatar').querySelector('img').getAttribute('src'), image);
+    assert.equal(f.get('profileAvatarPreview').querySelector('img').getAttribute('src'), image); assert.doesNotMatch(f.get('toast').textContent, /已移除/);
+  } finally { await f.close(); }
+});
+
+test('切换头像选择和离开账号页会释放本地预览URL', async () => {
+  const f = await fixture({ hash: '#account', authenticated: true });
+  try {
+    await waitAccount(f); chooseAvatar(f, 'first.png'); const first = f.objectUrls[0].url;
+    chooseAvatar(f, 'second.webp', 'second-mock', 'image/webp'); const second = f.objectUrls[1].url;
+    assert.ok(f.revokedUrls.includes(first)); assert.equal(f.revokedUrls.includes(second), false);
+    clickHash(f, '#catalog'); await waitCatalog(f); assert.ok(f.revokedUrls.includes(second)); assert.equal(f.count('/api/v1/account/avatar'), 0);
   } finally { await f.close(); }
 });
 

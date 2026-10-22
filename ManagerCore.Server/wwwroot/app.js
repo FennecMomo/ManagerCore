@@ -4,7 +4,7 @@ const feedbackSources = { api: '软件 ID 接入', auto: '自动建档接入' };
 const statuses = { PendingReview: '待接受', Accepted: '已接受', Rejected: '已拒绝', Completed: '已完成', UserClosed: '用户已关闭' };
 const views = { market: '应用市场', overview: '概览', software: '我的软件', feedback: '用户反馈', distribution: '开发者后台', account: '账号设置' };
 const state = { user: null, software: [], view: 'catalog', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, agentPromptTicket: 0, filters: { softwareId: '', category: '', status: 'all', source: '', query: '', page: 1, pageSize: 20 } };
-let toastTimer, searchTimer;
+let toastTimer, searchTimer, accountCleanup;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -60,10 +60,11 @@ function select(options, current, className = 'filter-control') {
 }
 function softwareOptions(all = true) { return [...(all ? [['', '全部软件']] : []), ...state.software.map(item => [item.id, `${item.name} · ${item.softwareKey || item.id.slice(0, 8)}`])]; }
 function closeDialogs() { document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close()); }
+function cleanupAccount() { accountCleanup?.(); accountCleanup = null; }
 function showAuth() {
   state.user = null; state.software = []; state.detail = null;
   state.renderTicket++; state.feedbackTicket++; state.detailTicket++;
-  closeDialogs(); closeSidebar();
+  cleanupAccount(); closeDialogs(); closeSidebar();
   $('boot').hidden = true; $('catalog').hidden = true; $('workspace').hidden = true; $('auth').hidden = false;
   document.title = 'ManagerCore · 登录';
 }
@@ -92,10 +93,23 @@ async function busy(node, action, label = '处理中…') {
 }
 async function loadSoftware() { const result = await api('/api/v1/software'); state.software = result.items || []; $('softwareNavCount').textContent = String(state.software.length); }
 function avatar(username) { return Array.from(username || 'M')[0].toUpperCase(); }
+function displayName(user) { return user?.displayName || user?.nickname || user?.username || '发布者'; }
+function renderAvatar(node, name, url) {
+  node.replaceChildren(); node.setAttribute('role', 'img'); node.setAttribute('aria-label', `${name}的头像`);
+  if (url) { const image = el('img'); image.src = url; image.alt = ''; image.addEventListener('error', () => { if (node.contains(image)) node.replaceChildren(document.createTextNode(avatar(name))); }, { once: true }); node.append(image); }
+  else node.textContent = avatar(name);
+}
+function userAvatar(name, url, className = 'avatar') { const node = el('span', className); renderAvatar(node, name, url); return node; }
+function syncUserChrome() {
+  if (!state.user) return;
+  const name = displayName(state.user);
+  $('sidebarUsername').textContent = name; $('headerUsername').textContent = name;
+  renderAvatar($('sidebarAvatar'), name, state.user.avatarUrl); renderAvatar($('headerAvatar'), name, state.user.avatarUrl);
+  document.querySelectorAll('[data-user-greeting]').forEach(node => node.replaceChildren(userAvatar(name, state.user.avatarUrl, 'avatar small'), el('span', '', `你好，${name}。这里是你的软件与用户反馈。`)));
+}
 function showWorkspace() {
   $('boot').hidden = true; $('catalog').hidden = true; $('auth').hidden = true; $('workspace').hidden = false;
-  $('sidebarUsername').textContent = state.user.username; $('headerUsername').textContent = state.user.username;
-  $('sidebarAvatar').textContent = avatar(state.user.username); $('headerAvatar').textContent = avatar(state.user.username);
+  syncUserChrome();
 }
 function closeSidebar() { $('sidebar').classList.remove('open'); $('sidebarBackdrop').hidden = true; $('mobileMenu').setAttribute('aria-expanded', 'false'); }
 function navigate(view) { if (location.hash === `#${view}`) renderRoute(); else location.hash = view; }
@@ -109,7 +123,7 @@ async function renderRoute() {
   const name = location.hash.slice(1).split('?')[0];
   const current = views[name] && name !== 'market' ? name : 'catalog';
   const ticket = ++state.renderTicket; state.view = current; state.detail = null; state.detailTicket++;
-  closeDialogs(); closeSidebar();
+  cleanupAccount(); closeDialogs(); closeSidebar();
   if (current === 'catalog') {
     $('boot').hidden = true; $('auth').hidden = true; $('workspace').hidden = true; $('catalog').hidden = false;
     document.title = 'ManagerCore · 应用目录';
@@ -149,7 +163,9 @@ async function renderOverview(ticket) {
   if (ticket !== state.renderTicket) return;
   $('feedbackNavCount').textContent = stats.pendingReview ? String(stats.pendingReview) : '';
   const wrap = el('div');
-  wrap.append(pageHeading('工作空间概览', `你好，${state.user.username}。这里是你的软件与用户反馈。`, [button('＋ 登记软件', 'button primary', () => openSoftware())]));
+  const heading = pageHeading('工作空间概览', '', [button('＋ 登记软件', 'button primary', () => openSoftware())]);
+  const greeting = heading.querySelector('p'); greeting.classList.add('overview-greeting'); greeting.dataset.userGreeting = '';
+  greeting.append(userAvatar(displayName(state.user), state.user.avatarUrl, 'avatar small'), el('span', '', `你好，${displayName(state.user)}。这里是你的软件与用户反馈。`)); wrap.append(heading);
   const banner = el('section', 'card welcome-banner'), bannerCopy = el('div');
   bannerCopy.append(el('h2', '', '让用户反馈，成为软件进步的起点'), el('p', '', '登记你的软件，接入通用反馈 API，在这里集中查看与处理每一条反馈。'));
   banner.append(el('div', 'welcome-icon', '↗'), bannerCopy, button('查看接入方式 →', 'button secondary compact', () => navigate('software'))); wrap.append(banner);
@@ -362,7 +378,8 @@ async function renderMarket(ticket, target) {
       const card = el('article', 'card market-card'), top = el('div', 'market-card-top');
       top.append(el('div', 'software-symbol', avatar(item.name)), badge(item.release ? `v${item.release.version}` : '未发布', 'category'));
       const description = el('p', 'market-description', item.description || '暂无应用简介'); description.title = item.description || '';
-      const publisher = el('p', 'market-publisher', `发布者 · ${item.publisher || '—'}`);
+      const publisher = el('div', 'market-publisher'); publisher.dataset.publisherId = item.publisherId || '';
+      publisher.append(userAvatar(item.publisher || '发布者', item.publisherAvatarUrl, 'avatar publisher-avatar'), el('span', 'publisher-name', `发布者 · ${item.publisher || '—'}`));
       card.append(top, el('h2', '', item.name), description, publisher);
       if (item.release) {
         const isLink = item.release.kind === 'link', address = item.release.url || item.release.downloadUrl;
@@ -435,13 +452,63 @@ async function renderDistribution(ticket) {
 }
 function renderAccount(ticket) {
   if (ticket !== state.renderTicket) return;
-  const wrap = el('div'); wrap.append(pageHeading('账号设置', '管理登录信息，保护你的软件工作空间。')); const grid = el('div', 'account-grid'), profile = el('section', 'card account-profile');
-  profile.append(el('div', 'avatar', avatar(state.user.username)), el('h2', '', state.user.username), el('p', 'muted', '发布者账号 · 独立的软件与反馈空间'), facts([['软件数量', `${state.software.length} 款`], ['账号 ID', state.user.id]]), button('退出登录', 'button secondary', logout));
-  const password = el('section', 'card password-card'); password.append(el('h2', '', '修改登录密码'), el('p', 'muted', '新密码不能为空，最多 128 个字符。')); const form = el('form');
+  const ownerId = state.user.id, wrap = el('div'); wrap.append(pageHeading('账号设置', '编辑个人资料与头像，管理登录信息。'));
+  const grid = el('div', 'account-grid account-profile-layout'), profile = el('section', 'card account-profile'), settings = el('div', 'account-settings-stack');
+  const preview = userAvatar(displayName(state.user), state.user.avatarUrl, 'avatar profile-avatar'), profileName = el('h2', '', displayName(state.user));
+  preview.id = 'profileAvatarPreview'; profileName.id = 'profileDisplayName';
+  const usernameLabel = el('label', 'field', '登录用户名'), username = el('input'); username.name = 'username'; username.value = state.user.username; username.readOnly = true; usernameLabel.append(username);
+  const avatarLabel = el('label', 'field', '选择头像'), file = el('input'); file.name = 'avatar'; file.type = 'file'; file.accept = 'image/png,image/jpeg,image/gif,image/webp'; avatarLabel.append(file);
+  const avatarHint = el('p', 'avatar-hint', 'PNG、JPEG、GIF、WebP，最大 5 MiB。选择后可先预览，再上传。');
+  const avatarError = el('p', 'form-error'); avatarError.hidden = true; avatarError.setAttribute('role', 'alert'); avatarError.id = 'profileAvatarError';
+  const avatarActions = el('div', 'avatar-actions'), upload = button('上传头像', 'button primary compact'), remove = button('移除头像', 'button secondary compact'); avatarActions.append(upload, remove);
+  upload.id = 'profileAvatarUpload'; remove.id = 'profileAvatarRemove';
+  profile.append(preview, profileName, el('p', 'muted', '发布者个人资料'), usernameLabel, avatarLabel, avatarHint, avatarError, avatarActions, facts([['软件数量', `${state.software.length} 款`], ['账号 ID', state.user.id]]), button('退出登录', 'button secondary', logout));
+  const details = el('section', 'card profile-details-card'), detailsForm = el('form'); detailsForm.id = 'profileForm'; details.append(el('h2', '', '个人资料'), el('p', 'muted', '昵称和头像会展示在你发布的应用旁。'), detailsForm);
   const inputs = {};
-  for (const [name, title, placeholder, autocomplete] of [['currentPassword', '当前密码', '输入当前密码', 'current-password'], ['newPassword', '新密码', '输入新密码', 'new-password'], ['confirmPassword', '确认新密码', '再次输入新密码', 'new-password']]) { const label = el('label', 'field', title), input = el('input'); input.type = 'password'; input.name = name; input.required = true; input.minLength = 1; input.maxLength = 128; input.autocomplete = autocomplete; input.placeholder = placeholder; label.append(input); form.append(label); inputs[name] = input; }
+  for (const [name, label, limit, placeholder] of [['nickname', '昵称', 40, '不填写时显示登录用户名'], ['bio', '个人简介', 500, '简单介绍自己或团队'], ['contactEmail', '联系邮箱', 200, '用于联系你的邮箱'], ['website', '个人网站', 500, '个人网站或团队主页']]) {
+    const field = el('label', 'field', label), input = el(name === 'bio' ? 'textarea' : 'input'); input.name = name; input.maxLength = limit; input.placeholder = placeholder; input.value = state.user[name] || ''; if (name === 'bio') input.rows = 4; if (name === 'contactEmail') input.inputMode = 'email'; field.append(input); detailsForm.append(field); inputs[name] = input;
+  }
+  const detailsError = el('p', 'form-error'); detailsError.hidden = true; detailsError.setAttribute('role', 'alert'); detailsError.id = 'profileDetailsError';
+  const save = el('button', 'button primary', '保存个人资料'); save.type = 'submit'; detailsForm.append(detailsError, save);
+  let selected = null, previewUrl = '', pending = false;
+  const clearPreviewUrl = () => { if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ''; } };
+  accountCleanup = clearPreviewUrl;
+  const updateButtons = () => { file.disabled = pending; save.disabled = pending; upload.disabled = pending || !selected; remove.disabled = pending || (!selected && !state.user?.avatarUrl); };
+  const refreshSummary = () => { const name = displayName(state.user); profileName.textContent = name; renderAvatar(preview, name, previewUrl || state.user.avatarUrl); syncUserChrome(); };
+  const clearSelection = () => { clearPreviewUrl(); selected = null; file.value = ''; };
+  const applyUser = user => { if (state.user?.id !== ownerId) return false; state.user = user; refreshSummary(); return true; };
+  const mutate = async (action, operation, errorNode, afterSuccess, message) => {
+    if (pending) return;
+    pending = true; errorNode.hidden = true; updateButtons();
+    try { const user = await busy(action, operation); if (state.user?.id !== ownerId) return; afterSuccess?.(user); if (applyUser(user)) toast(message); }
+    catch (failure) { if (failure.status !== 401) { errorNode.textContent = failure.message; errorNode.hidden = false; } }
+    finally { pending = false; updateButtons(); }
+  };
+  file.addEventListener('change', () => {
+    avatarError.hidden = true; clearPreviewUrl(); selected = null;
+    const candidate = file.files[0];
+    if (candidate) {
+      const imageType = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(candidate.type) || (!candidate.type && /\.(png|jpe?g|gif|webp)$/i.test(candidate.name));
+      if (!imageType || !candidate.size || candidate.size > 5 * 1024 * 1024) { avatarError.textContent = '请选择 PNG、JPEG、GIF 或 WebP 图片，大小不超过 5 MiB。'; avatarError.hidden = false; file.value = ''; }
+      else { selected = candidate; previewUrl = URL.createObjectURL(candidate); }
+    }
+    refreshSummary(); updateButtons();
+  });
+  upload.addEventListener('click', () => { if (!selected) return; const data = new FormData(); data.append('avatar', selected); mutate(upload, () => api('/api/v1/account/avatar', { method: 'POST', body: data }), avatarError, clearSelection, '头像已上传。'); });
+  remove.addEventListener('click', () => {
+    if (!state.user?.avatarUrl) { clearSelection(); refreshSummary(); updateButtons(); return; }
+    mutate(remove, () => api('/api/v1/account/avatar', { method: 'DELETE' }), avatarError, clearSelection, '头像已移除。');
+  });
+  detailsForm.addEventListener('submit', event => {
+    event.preventDefault(); const values = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value]));
+    mutate(save, () => api('/api/v1/account/profile', { method: 'PATCH', body: values }), detailsError, user => { for (const [key, input] of Object.entries(inputs)) if (input.value === values[key]) input.value = user[key] || ''; }, '个人资料已保存。');
+  });
+  updateButtons();
+  const password = el('section', 'card password-card'); password.append(el('h2', '', '修改登录密码'), el('p', 'muted', '新密码不能为空，最多 128 个字符。')); const form = el('form');
+  const passwords = {};
+  for (const [name, title, placeholder, autocomplete] of [['currentPassword', '当前密码', '输入当前密码', 'current-password'], ['newPassword', '新密码', '输入新密码', 'new-password'], ['confirmPassword', '确认新密码', '再次输入新密码', 'new-password']]) { const label = el('label', 'field', title), input = el('input'); input.type = 'password'; input.name = name; input.required = true; input.minLength = 1; input.maxLength = 128; input.autocomplete = autocomplete; input.placeholder = placeholder; label.append(input); form.append(label); passwords[name] = input; }
   const error = el('p', 'form-error'); error.hidden = true; error.setAttribute('role', 'alert'); const submit = el('button', 'button primary', '保存新密码'); submit.type = 'submit'; form.append(error, submit);
-  form.addEventListener('submit', async event => { event.preventDefault(); error.hidden = true; if (inputs.newPassword.value !== inputs.confirmPassword.value) { error.textContent = '两次输入的新密码不一致。'; error.hidden = false; return; } try { await busy(submit, () => api('/api/v1/account/change-password', { method: 'POST', body: { currentPassword: inputs.currentPassword.value, newPassword: inputs.newPassword.value } })); form.reset(); toast('登录密码已更新。'); } catch (failure) { if (failure.status !== 401) { error.textContent = failure.message; error.hidden = false; } } }); password.append(form); grid.append(profile, password); wrap.append(grid); $('content').replaceChildren(wrap);
+  form.addEventListener('submit', async event => { event.preventDefault(); error.hidden = true; if (passwords.newPassword.value !== passwords.confirmPassword.value) { error.textContent = '两次输入的新密码不一致。'; error.hidden = false; return; } try { await busy(submit, () => api('/api/v1/account/change-password', { method: 'POST', body: { currentPassword: passwords.currentPassword.value, newPassword: passwords.newPassword.value } })); form.reset(); toast('登录密码已更新。'); } catch (failure) { if (failure.status !== 401) { error.textContent = failure.message; error.hidden = false; } } }); password.append(form); settings.append(details, password); grid.append(profile, settings); wrap.append(grid); $('content').replaceChildren(wrap);
 }
 async function logout() { try { await api('/api/v1/account/logout', { method: 'POST' }); state.user = null; state.software = []; $('authPassword').value = ''; navigate('catalog'); toast('已退出登录。'); } catch (error) { report(error); } }
 
@@ -471,6 +538,7 @@ $('sidebarBackdrop').addEventListener('click', closeSidebar);
 window.addEventListener('hashchange', renderRoute);
 window.addEventListener('keydown', event => { if (event.key === 'Escape') closeSidebar(); });
 window.addEventListener('resize', () => { if (window.innerWidth > 760) closeSidebar(); });
+window.addEventListener('pagehide', cleanupAccount);
 
 // Every fresh visit starts at the public catalog unless a publisher link was explicitly opened.
 renderRoute();

@@ -14,7 +14,7 @@ public static partial class AccountModule
         var group = app.MapGroup("/api/v1/account");
         // Compatibility for older clients; internal writes no longer need a CSRF handshake.
         group.MapGet("/csrf", () => Results.Ok(new { token = "" }));
-        group.MapGet("/me", (HttpContext http) => http.User.Identity?.IsAuthenticated == true ? Results.Ok(new { id = http.User.OwnerId(), username = http.User.Identity.Name }) : Results.Unauthorized());
+        group.MapGet("/me", DeveloperProfiles.GetProfile).RequireAuthorization();
         group.MapPost("/register", async (Credentials input, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn) =>
         {
             if (input.Username is null || !UsernamePattern().IsMatch(input.Username)) return Api.Error(400, "用户名须为 3–32 个字母、数字或下划线。 ");

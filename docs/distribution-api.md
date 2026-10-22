@@ -1,4 +1,4 @@
-# 应用市场与软件分发（0.6.0）
+# 应用市场与软件分发（0.7.0）
 
 默认首页为公开应用目录。右上角“开发者后台”进入管理页面，未登录时显示登录，有有效Cookie时直接进入。每个账号管理自己的软件；市场展示所有账号已上架应用。
 
@@ -17,11 +17,13 @@
 
 | 接口 | 结果 |
 | --- | --- |
-| `GET /api/v1/distribution/market` | `{items:[{id,name,description,publisher,release}]}`，release可为null |
+| `GET /api/v1/distribution/market` | `{items:[{id,name,description,publisher,publisherId,publisherAvatarUrl,release}]}`，release可为null |
 | `GET /api/v1/distribution/software/{id}/releases` | 当前账号软件的版本历史，按版本递减 |
 | `POST /api/v1/distribution/software/{id}/releases` | multipart，第一项version文本，第二项package文件；成功201 |
 | `POST /api/v1/distribution/software/{id}/links` | JSON `{version,url}`；登记访问地址，成功201 |
 | `GET /api/v1/distribution/releases/{id}/download` | 安装包支持Range、ETag和原文件名；访问地址返回302 |
+
+publisher使用发布者昵称，未设置时回退登录用户名；publisherAvatarUrl为空时使用默认字母头像。联系邮箱等个人资料不包含在市场响应中。
 
 release包含 `id,softwareId,version,kind,url,downloadUrl,fileName,size,sha256,publishedUtc`。kind为package或link；package的url/downloadUrl为站内下载路径，link的两者为访问地址，size为0、文件名与sha256为空。时间为UTC。客户端应按kind显示。
 
