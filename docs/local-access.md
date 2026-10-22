@@ -57,4 +57,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Configure-LocalAcc
 
 脚本输出 `LOCAL_ACCESS_CONFIGURED` 只表示它请求的 hosts/可选防火墙操作已完成，不表示服务80监听、浏览器或第二台设备访问通过。失败输出包含失败阶段、是否已改 hosts和备份路径；若 hosts成功后防火墙失败，应根据报告继续处理防火墙，不能将其误认为 hosts也未变化。
 
-需要撤回时，在管理员权限下从 hosts中移除或修正精确的 `root.internal` 条目，保留其他内容；或者核对期间没有其他 hosts变动后再恢复完整备份。若曾添加防火墙规则，只删除 `ManagerCore-HTTP80-PrivateSubnet` 这一条。应用额外监听可通过 `--http-port 0` 禁用。恢复备份和删规则属于机器配置操作，本次仅提供脚本和说明，没有在机器上执行。
+需要撤回时，在管理员权限下从 hosts中移除或修正精确的 `root.internal` 条目，保留其他内容；或者核对期间没有其他 hosts变动后再恢复完整备份。若曾添加防火墙规则，只删除 `ManagerCore-HTTP80-PrivateSubnet` 这一条。应用额外监听可通过 `--http-port 0` 禁用。恢复备份和删规则属于机器配置操作。实际部署结果请查看验收记录，不以脚本存在或预览成功代替系统验证。

@@ -8,9 +8,13 @@
 - 注册与登录签发30天持久Cookie，包含Expires/HttpOnly且无Domain；同主机不同端口复用、不同主机不共享；同Cookie容器跨服务重启无需登录，退出清除浏览器会话。
 - 10/10源码DOM场景通过，直接载入真实index.html/app.js，模拟fetch验证匿名首访仅请求目录、发布才检查会话、登录与注册返回发布页、已有会话跳过登录、返回目录、退出、过期和迟到请求竞态。纯Node DOM模拟不代表浏览器视觉或真实浏览器Cookie验收。
 - 真实Kestrel（5094和80）完成公开HTML/目录、匿名下载与Range、私有接口401、注册后Cookie保存到磁盘并重新载入可读/me。root.internal请求通过进程内临时DNS映射到回环验证；没有将它当作系统hosts/DNS成功。
-- 发布后的0.4.0自包含EXE已在隔离资料重启；从磁盘重新载入Cookie可直接访问/me，ready版本正确。验收用进程已停止。实际执行域名脚本在管理员预检失败，确认hosts/firewall均未修改。
+- 发布后的0.4.0自包含EXE已在隔离资料重启；从磁盘重新载入Cookie可直接访问/me，ready版本正确。验收用进程已停止。首次普通权限执行在管理员预检失败，确认未改配置；随后通过Windows UAC运行同一脚本成功。
 - HttpPort配置覆盖null/0/80、负数/越界/重复端口/非数字；原5088保留，发行配置额外监听80。
-- 8个PowerShell脚本通过Windows PowerShell5.1语法和UTF8 BOM检查，部署文件检查9/9。域名脚本通过hosts映射/别名保留/幂等/编码检查，-WhatIf只读预览确认没有修改hosts或防火墙。当前非管理员，实际系统域名配置及第二台LAN设备访问仍待执行。
+- 8个PowerShell脚本通过Windows PowerShell5.1语法和UTF8 BOM检查，部署文件检查9/9。域名脚本通过hosts映射/别名保留/幂等/编码检查，-WhatIf只读预览确认没有修改hosts或防火墙。当前普通会话非管理员；随后通过Windows UAC启动脚本成功完成系统配置，第二台LAN设备访问仍待执行。
+
+- 0.4.0 已实际覆盖原运行目录并启动，PID 32272，监听0.0.0.0:80和5088。升级前完整备份程序与持久资料，13张表及现有文件核对一致。后台进程运行不等于Windows服务安装或开机启动验收。
+- 实际hosts已配置 root.internal→192.168.3.20，DNS系统解析得到该IP；无临时解析覆盖、无代理的 http://root.internal 返回HTTP200，公开目录API匿名成功，ready为0.4.0。防火墙规则ManagerCore-HTTP80-PrivateSubnet已存在（TCP80/Private/LocalSubnet）。旧hosts由脚本在系统etc目录备份。
+- 真实浏览器视觉、用户点击流程与第二台LAN设备仍未验收；不把本机域名请求成功等同于第二台设备已能解析。
 
 ## 0.3.0 自动建档与反馈展示验证（2026-10-22）
 
