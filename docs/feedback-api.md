@@ -1,18 +1,18 @@
 # ManagerCore API v1
 
-所有接口与网页同源。发布者使用 ASP.NET Identity 会话 Cookie；匿名反馈客户端使用每条反馈独立的 `X-Feedback-Token`；自动建档接入还携带仅限单软件的 `X-Software-Registration`。不要将发布者密码、会话 Cookie 或统一后台 API 密钥放进发行的软件。HTTP 适用于受控局域网；公网部署必须通过 HTTPS，浏览器和客户端均不得跳过证书验证。
+所有接口与网页同源。发布者使用 ASP.NET Identity 会话 Cookie；匿名反馈客户端使用每条反馈独立的 `X-Feedback-Token`；自动建档接入还携带仅限单软件的 `X-Software-Registration`。不要将发布者密码、会话 Cookie 或统一后台 API 密钥放进发行的软件。当前版本用于内部局域网，支持 HTTP。
 
 ## 发布者账号与软件
 
-管理写请求（包括注册、登录）先调用 `GET /api/v1/account/csrf`，保存响应 Cookie，读取 `{ "token": "..." }`，再使用 `X-CSRF-Token` 请求头。注册/登录更换身份后重新读取 CSRF token；后续请求继续携带同一 Cookie 容器。
+0.6.0内部版本的写请求无需CSRF预请求或请求头；登录后继续携带会话Cookie即可。旧 `/api/v1/account/csrf` 接口保留兼容，返回空token。
 
 | 方法与路径 | 请求/行为 |
 | --- | --- |
 | `POST /api/v1/account/register` | `{username,password}`；成功自动登录 |
 | `POST /api/v1/account/login` | `{username,password}`；建立 30 天持久会话 |
 | `GET /api/v1/account/me` | 当前账号 `{id,username}`，未登录 401 |
-| `POST /api/v1/account/logout` | 注销，须登录与 CSRF |
-| `POST /api/v1/account/change-password` | `{currentPassword,newPassword}`，须登录与 CSRF |
+| `POST /api/v1/account/logout` | 注销，须登录 |
+| `POST /api/v1/account/change-password` | `{currentPassword,newPassword}`，须登录 |
 | `GET /api/v1/software` | 返回当前账号的软件 `{items:[...]}` |
 | `GET /api/v1/software/{id}` | 查看自己的软件；其他账号或不存在返回 404 |
 | `POST /api/v1/software` | `{name,description,acceptsFeedback}`；创建后返回包含 `id` 的软件 |
@@ -28,7 +28,6 @@
 
 ```http
 POST /api/v1/software/feedback-registration
-X-CSRF-Token: <登录后重新获取的页面 token>
 Content-Type: application/json
 
 {"softwareKey":"com.company.myapp","name":"我的软件"}
@@ -44,7 +43,7 @@ X-Feedback-Token: <本条反馈独立随机凭证>
 - softwareKey 规范化为小写，3–100 位 ASCII 字母、数字、点、下划线或连字符，首位须字母或数字。它是发布者命名空间内的稳定标识，不应随版本或显示名称改变。不同账号可用同一 key，得到不同 softwareId；同账号同 key 始终复用一个项目。
 - 若已有软件，签发请求加 `softwareId` 关联原项目（网页也可选择）。首条成功反馈绑定 key，不按名称合并；名称相同不代表同一软件。其他账号的 ID 返回 404，冲突绑定返回 409。
 - registrationToken 是服务端签发的单软件提交凭据，绑定账号、软件 ID、key 与初始名称。允许随对应客户端分发，不是账号密码或后台管理密钥，不能为其他软件建档、改归属、读反馈管理数据或发布安装包。公开软件 ID 本身不是授权凭证；自动建档项目后续提交仍必须带该凭据。
-- 凭据不设定期过期，不要求终端用户登录。资料被修改或用于另一个软件返回 404。可在“我的软件”关闭接收新反馈；已有回执仍可查询/关闭/原样重试。任何获得此单软件凭据的人可以向该软件提交反馈，这是匿名反馈的预期权限，仍受限流和内容限制。
+- 凭据不设定期过期，不要求终端用户登录。资料被修改或用于另一个软件返回 404。可在“我的软件”关闭接收新反馈；已有回执仍可查询/关闭/原样重试。任何获得此单软件凭据的人可以向该软件提交反馈，这是匿名反馈的预期权限，沿用内容格式规则。
 - 服务器 Data Protection keys 必须随数据备份。重新签发的凭据可以重试原反馈，不会改变内容指纹。软件重命名不影响已签发凭据，且不会由旧凭据覆盖已有软件资料。
 - 首次请求失败、附件非法、取消或数据库保存失败不留下空软件；并发首条请求通过进程写锁、稳定 ID 和数据库唯一约束避免重复软件与反馈。原 `(softwareId,submissionId)` 幂等规则不变。
 
@@ -98,11 +97,11 @@ X-Feedback-Token: <本条反馈独立随机凭证>
 
 `GET /api/v1/feedback/{id}` 查询回执，`POST /api/v1/feedback/{id}/close` 由提交者关闭，两者均携带原 `X-Feedback-Token`，不需要账号或 CSRF。格式有效但 token 不匹配时与不存在一样返回 404；缺失或错误格式的 token 返回 400。已完成或已由用户关闭的反馈重复关闭返回当前回执。
 
-状态为 `PendingReview`、`Accepted`、`Rejected`、`Completed`、`UserClosed`。默认每来源 IP 每分钟 60 次反馈接口请求、每软件和来源 IP 每分钟 12 次提交，可通过配置调整；触发限制返回 429，客户端按 `Retry-After` 重试。网络超时不能当作服务端未收到，必须保留提交 ID和 token。
+状态为 `PendingReview`、`Accepted`、`Rejected`、`Completed`、`UserClosed`。0.6.0已移除IP和软件反馈限流。网络超时不能当作服务端未收到，必须保留提交 ID和 token。
 
 ## 发布者管理反馈
 
-全部须登录，服务端按软件归属检查，其他账号无法读取条目或附件。写状态还须 `X-CSRF-Token`。
+全部须登录，服务端按软件归属检查，其他账号无法读取条目或附件。写状态无需CSRF。
 
 | 方法与路径 | 参数/行为 |
 | --- | --- |
@@ -114,7 +113,7 @@ X-Feedback-Token: <本条反馈独立随机凭证>
 
 默认 `status=processing` 只含待审核与已接受，`status=all` 查看全部，其余使用单个状态名称。默认第 1 页，每页 20 条，可设 1–100。搜索最多 200 字。拒绝须给出 1–1000 字原因；已完成或用户关闭的条目不能重新更改状态。发布者接受/完成不会代理匿名用户的关闭凭证。
 
-错误通常使用 Problem Details JSON，客户端根据 HTTP 状态判断：400 请求无效，401 未登录，403 软件停止收集或管理权限不足，404 不存在/不可访问，409 内容冲突或状态已结束，413 请求过大，415 媒体类型不支持，429 限流，507 存储不可用。不要将暂时的网络或存储失败显示成反馈已被拒绝。
+错误通常使用 Problem Details JSON，客户端根据 HTTP 状态判断：400 请求无效，401 未登录，403 软件停止收集或管理权限不足，404 不存在/不可访问，409 内容冲突或状态已结束，413 请求过大，415 媒体类型不支持，507 存储不可用。不要将暂时的网络或存储失败显示成反馈已被拒绝。
 
 ## 主框架模块边界
 
@@ -126,4 +125,4 @@ X-Feedback-Token: <本条反馈独立随机凭证>
 
 `GET /api/v1/manage/feedback` 新增 `source=api|auto|all`（省略也是全部来源）。api 表示原软件 ID 接入，auto 表示携带单软件凭据接入；来源由服务器记录，客户端不可伪造 metadata 来源。此平台尚未接入 GitHub Issue，不显示不存在的 GitHub 来源。为保持 HTTP 兼容，列表 API 省略 status 时仍是 processing；网页显式请求 status=all。详情及列表的 source 为新增响应字段，旧客户端可忽略。
 
-0.4.0 默认入口改为匿名应用目录；点击“发布应用”才进入登录检查，有效会话 Cookie 自动跳过登录页。账号 Cookie 为 30 天持久 Cookie，退出清除，修改密码/本机重置按现有 Identity 安全戳更新规则处理。Cookie 按主机保存，localhost、IP 和 root.internal 不共用登录状态，同一主机的80与5088端口可共用。管理和反馈权限边界不变。
+0.4.0 默认入口改为匿名应用目录；点击“开发者后台”才进入登录检查，有效会话 Cookie 自动跳过登录页。账号 Cookie 为 30 天持久 Cookie，退出清除，修改密码/本机重置按现有 Identity 安全戳更新规则处理。Cookie 按主机保存，localhost、IP 和 root.internal 不共用登录状态，同一主机的80与5088端口可共用。管理和反馈权限边界不变。

@@ -34,13 +34,13 @@ public sealed class FeedbackRegistrationTests
     }
 
     [Fact]
-    public async Task RegistrationIssuanceRequiresAuthenticationAndCsrf()
+    public async Task RegistrationIssuanceRequiresPublisherWithoutCsrf()
     {
         using var app = new TestApp(); using var anonymous = app.CreateClient();
         using (var denied = await Api.Mutate(anonymous, HttpMethod.Post, "/api/v1/software/feedback-registration", new { softwareKey = "com.test.app", name = "test" })) await Api.Expect(denied, HttpStatusCode.Unauthorized);
         using var owner = await Api.Register(app, "auto_csrf");
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/software/feedback-registration") { Content = System.Net.Http.Json.JsonContent.Create(new { softwareKey = "com.test.app", name = "test" }) };
-        using var response = await owner.SendAsync(request); await Api.Expect(response, HttpStatusCode.BadRequest);
+        using var response = await owner.SendAsync(request); await Api.Expect(response, HttpStatusCode.OK);
         Assert.Empty(await Software(owner));
     }
 

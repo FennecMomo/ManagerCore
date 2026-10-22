@@ -11,7 +11,6 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Serialization;
-using System.Threading.RateLimiting;
 
 if (args.Contains("--version")) { Console.WriteLine(ServerVersion.Current); return; }
 if (args.Contains("--help"))
@@ -69,15 +68,7 @@ builder.Services.ConfigureApplicationCookie(options =>
 });
 builder.Services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
 builder.Services.AddAuthorization();
-builder.Services.AddAntiforgery(options => { options.HeaderName = "X-CSRF-Token"; options.Cookie.Name = "ManagerCore.Csrf"; options.Cookie.SameSite = SameSiteMode.Strict; });
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = 429;
-    options.OnRejected = async (context, token) => { context.HttpContext.Response.Headers.RetryAfter = "60"; await Api.Error(429, "请求过于频繁，请稍后重试。").ExecuteAsync(context.HttpContext); };
-    options.AddPolicy("feedback", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = context.RequestServices.GetRequiredService<ServerOptions>().IpRequestsPerMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
-    options.AddPolicy("account", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
-});
 builder.Services.AddSingleton<FeedbackRegistration>();
 builder.Services.AddAgentPublishing();
 builder.Services.AddFeedbackModule().AddDistributionModule();
@@ -108,9 +99,6 @@ using (var scope = app.Services.CreateScope())
 }
 app.Use(async (http, next) =>
 {
-    http.Response.Headers.XContentTypeOptions = "nosniff";
-    http.Response.Headers["Referrer-Policy"] = "no-referrer";
-    http.Response.Headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
     if (http.Request.Path.StartsWithSegments("/api")) http.Response.Headers.CacheControl = "no-store";
     try { await next(); }
     catch (FeedbackException ex) when (!http.Response.HasStarted) { await Api.Error(ex.Status, ex.Message).ExecuteAsync(http); }
@@ -121,7 +109,7 @@ app.Use(async (http, next) =>
     catch (Microsoft.Data.Sqlite.SqliteException ex) when (!http.Response.HasStarted && ex.SqliteErrorCode is 3 or 8 or 10 or 13 or 14) { app.Logger.LogError(ex, "数据库存储不可用。"); await Api.Error(507, "数据库存储暂时不可用。").ExecuteAsync(http); }
     catch (DbUpdateException ex) when (!http.Response.HasStarted && ex.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 3 or 8 or 10 or 13 or 14 }) { app.Logger.LogError(ex, "数据库存储不可用。"); await Api.Error(507, "数据库存储暂时不可用。").ExecuteAsync(http); }
 });
-app.UseDefaultFiles(); app.UseStaticFiles(); app.UseAuthentication(); app.UseAuthorization(); app.UseRateLimiter();
+app.UseDefaultFiles(); app.UseStaticFiles(); app.UseAuthentication(); app.UseAuthorization();
 app.MapAgentPublishing(); app.MapAccounts(); app.MapSoftware(); app.MapFeedbackModule(); app.MapDistributionModule();
 app.MapGet("/api/v1/capabilities", () => Results.Ok(new { name = "ManagerCore", version = ServerVersion.Current, software = true, feedback = true, distribution = DistributionModule.Enabled, agentPublishing = true, feedbackRules = new { maxAttachments = 10, maxImageBytes = 10L * 1024 * 1024, maxOtherBytes = 25L * 1024 * 1024, maxTotalBytes = FeedbackRules.MaxTotalBytes, extensions = FeedbackRules.Images.Concat(FeedbackRules.Others).Order() } }));
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));

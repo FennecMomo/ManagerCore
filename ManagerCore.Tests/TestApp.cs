@@ -21,12 +21,12 @@ internal sealed class TestApp : IDisposable
     public string DataDirectory { get; }
     public ApplicationFactory Factory { get; }
 
-    public TestApp(string? existingDirectory = null, bool useDefaultRateLimits = false, TimeProvider? timeProvider = null)
+    public TestApp(string? existingDirectory = null, TimeProvider? timeProvider = null)
     {
         ownsDirectory = existingDirectory is null;
         DataDirectory = existingDirectory ?? Path.Combine(TemporaryRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(DataDirectory);
-        Factory = new ApplicationFactory(DataDirectory, useDefaultRateLimits, timeProvider);
+        Factory = new ApplicationFactory(DataDirectory, timeProvider);
     }
 
     public HttpClient CreateClient() => Factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -52,7 +52,7 @@ internal sealed class TestApp : IDisposable
     }
 }
 
-internal sealed class ApplicationFactory(string dataDirectory, bool useDefaultRateLimits, TimeProvider? timeProvider) : WebApplicationFactory<Program>
+internal sealed class ApplicationFactory(string dataDirectory, TimeProvider? timeProvider) : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -74,11 +74,6 @@ internal sealed class ApplicationFactory(string dataDirectory, bool useDefaultRa
                 ["ManagerCore:Port"] = "5088",
                 ["ManagerCore:HttpPort"] = "0"
             };
-            if (!useDefaultRateLimits)
-            {
-                settings["ManagerCore:IpRequestsPerMinute"] = "10000";
-                settings["ManagerCore:SoftwareRequestsPerMinute"] = "10000";
-            }
             configuration.AddInMemoryCollection(settings);
         });
     }
@@ -112,11 +107,7 @@ internal static class Api
 
     public static async Task<HttpResponseMessage> Mutate(HttpClient client, HttpMethod method, string path, object? payload = null)
     {
-        using var csrfResponse = await client.GetAsync("/api/v1/account/csrf");
-        await Expect(csrfResponse, HttpStatusCode.OK);
-        var csrf = (await Json(csrfResponse)).GetProperty("token").GetString();
         using var request = new HttpRequestMessage(method, path);
-        request.Headers.Add("X-CSRF-Token", csrf);
         if (payload is not null) request.Content = JsonContent.Create(payload);
         return await client.SendAsync(request);
     }

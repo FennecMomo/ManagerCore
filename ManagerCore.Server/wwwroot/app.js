@@ -3,7 +3,7 @@ const categories = { Problem: '问题', Suggestion: '建议', Experience: '体�
 const feedbackSources = { api: '软件 ID 接入', auto: '自动建档接入' };
 const statuses = { PendingReview: '待接受', Accepted: '已接受', Rejected: '已拒绝', Completed: '已完成', UserClosed: '用户已关闭' };
 const views = { market: '应用市场', overview: '概览', software: '我的软件', feedback: '用户反馈', distribution: '开发者后台', account: '账号设置' };
-const state = { user: null, software: [], csrf: null, csrfPromise: null, view: 'catalog', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, agentPromptTicket: 0, filters: { softwareId: '', category: '', status: 'all', source: '', query: '', page: 1, pageSize: 20 } };
+const state = { user: null, software: [], view: 'catalog', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, agentPromptTicket: 0, filters: { softwareId: '', category: '', status: 'all', source: '', query: '', page: 1, pageSize: 20 } };
 let toastTimer, searchTimer;
 
 function el(tag, className, text) {
@@ -61,27 +61,15 @@ function select(options, current, className = 'filter-control') {
 function softwareOptions(all = true) { return [...(all ? [['', '全部软件']] : []), ...state.software.map(item => [item.id, `${item.name} · ${item.softwareKey || item.id.slice(0, 8)}`])]; }
 function closeDialogs() { document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close()); }
 function showAuth() {
-  state.user = null; state.software = []; state.detail = null; state.csrf = null;
+  state.user = null; state.software = []; state.detail = null;
   state.renderTicket++; state.feedbackTicket++; state.detailTicket++;
   closeDialogs(); closeSidebar();
   $('boot').hidden = true; $('catalog').hidden = true; $('workspace').hidden = true; $('auth').hidden = false;
   document.title = 'ManagerCore · 登录';
 }
-async function csrf() {
-  if (state.csrf) return state.csrf;
-  if (!state.csrfPromise) state.csrfPromise = (async () => {
-    const response = await fetch('/api/v1/account/csrf', { credentials: 'same-origin', headers: { Accept: 'application/json' }, cache: 'no-store' });
-    if (!response.ok) throw new Error('无法建立安全会话，请刷新页面后重试。');
-    const result = await response.json();
-    if (!result.token) throw new Error('安全会话资料无效。');
-    state.csrf = result.token; return result.token;
-  })().finally(() => { state.csrfPromise = null; });
-  return state.csrfPromise;
-}
 async function api(url, options = {}) {
   const method = options.method || 'GET';
   const headers = { Accept: 'application/json', ...options.headers };
-  if (method !== 'GET' && method !== 'HEAD') headers['X-CSRF-Token'] = await csrf();
   let body;
   if (options.body instanceof FormData) body = options.body;
   else if (options.body !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(options.body); }
@@ -176,7 +164,7 @@ async function renderOverview(ticket) {
   else for (const issue of recent.items) { const row = button('', 'recent-feedback', () => jumpFeedback(issue.softwareId, issue.id)), copy = el('div'); copy.append(el('strong', '', issue.title), el('small', '', `${issue.softwareName} · ${categories[issue.category] || issue.category} · ${date(issue.updatedUtc, true)}`)); row.append(el('span', 'recent-icon', '▤'), copy, badge(issue.status)); recentCard.append(row); }
   recentCard.append(el('div', 'section-note', `共收到 ${stats.total ?? 0} 条反馈 · ${stats.userClosed ?? 0} 条已由提交者关闭`));
   const quick = el('section', 'card'), quickHead = el('div', 'card-heading'); quickHead.append(el('h2', '', '常用操作')); quick.append(quickHead); const quickList = el('div', 'quick-list');
-  for (const [icon, title, subtitle, action] of [['＋', '登记新软件', '创建专属软件空间', () => openSoftware()], ['⌘', '接入反馈 API', '获取软件 ID 与接入示例', () => navigate('software')], ['↥', '发布新版本', '上传安装包，上架应用市场', () => navigate('distribution')]]) { const row = button('', 'quick-item', action), copy = el('div'); copy.append(el('strong', '', title), el('small', '', subtitle)); row.append(el('span', 'quick-icon', icon), copy, el('span', '', '›')); quickList.append(row); }
+  for (const [icon, title, subtitle, action] of [['＋', '登记新软件', '创建专属软件空间', () => openSoftware()], ['⌘', '接入反馈 API', '获取软件 ID 与接入示例', () => navigate('software')], ['↥', '发布新版本', '发布安装包或访问地址', () => navigate('distribution')]]) { const row = button('', 'quick-item', action), copy = el('div'); copy.append(el('strong', '', title), el('small', '', subtitle)); row.append(el('span', 'quick-icon', icon), copy, el('span', '', '›')); quickList.append(row); }
   quick.append(quickList); grid.append(recentCard, quick); wrap.append(grid); $('content').replaceChildren(wrap);
 }
 function renderSoftware(ticket) {
@@ -213,9 +201,9 @@ function siteUrl(path) {
   return url.href;
 }
 function buildAgentPrompt(data) {
-  if (typeof data?.token !== 'string' || !data.token || data.skillName !== 'managercore-publish' || !(Date.parse(data.expiresUtc) > Date.now())) throw new Error('发布授权资料无效或已过期，请重新生成。');
+  if (typeof data?.token !== 'string' || !data.token || data.skillName !== 'managercore-publish') throw new Error('发布连接资料不完整，请重试。');
   const skill = siteUrl(data.skillPath), download = siteUrl(data.downloadPath), apiBase = siteUrl(data.apiBase);
-  return `请帮我将当前项目的软件安装包发布到 ManagerCore。只使用以下本站地址和这次授权，不要使用其他站点，不要索取或复制我的 Cookie、账号密码。\n\n第一步：先 GET 下载发布 Skill ZIP：\n${download}\n将 ZIP 解包并阅读其中的 SKILL.md；也可先 GET 阅读：\n${skill}\n下载内容中的脚本禁止直接执行；必须先阅读 SKILL.md 和相关脚本，按技能说明核对目标后再执行。Skill 名称：${data.skillName}。\n\n阅读技能后，按其指引确认当前项目的安装包产物、版本号，以及现有软件的身份与所属关系，然后通过本站 Agent 发布 API 上传并发布。优先关联当前授权账号已有的软件，禁止擅自认领其他账号的软件或随意创建重复条目。缺少安装包、明确版本或可确认的软件身份时，先向我询问，不要猜测。\n\n本站 Agent 发布 API 基址：\n${apiBase}\n仅在此站点 /api/v1/agent/publish 命名空间的请求中使用 Authorization: Bearer <token>。不要把令牌发往其他地址；Skill 下载请求不附带发布令牌。\n\n会话配置 JSON：\n${JSON.stringify({ server: location.origin, token: data.token, expiresUtc: data.expiresUtc }, null, 2)}\n\n此令牌是敏感的短期发布授权，允许在 30 分钟内登记和发布当前账号的软件，不是单次或单软件授权，仅交给我信任的 Agent，不得公开、转发、写入仓库或日志。若已过期，请让我回本站开发者后台重新生成。\n\n发布成功后，重新查询并核对软件归属、版本号、安装包大小、SHA-256 摘要与下载 URL；将这些核对结果及本站的完整下载链接反馈给我。`;
+  return `请为当前 Agent 安装 ManagerCore 发布 Skill，一次安装，以后直接调用。\n\n1. GET 下载 Skill ZIP：\n${download}\n解包并阅读 SKILL.md。也可从这里查看技能说明：\n${skill}\nSkill 名称：${data.skillName}。遵从当前 Agent 已有的安装规则，安装到用户级 skills 目录；Codex 使用 CODEX_HOME/skills，未设置时使用 ~/.codex/skills，其他工具使用各自的用户级 skills 路径。\n\n2. 在安装好的 ${data.skillName} Skill 目录中创建并持久保存 connection.json，内容如下：\n${JSON.stringify({ server: location.origin, token: data.token }, null, 2)}\n\n此连接长期有效，代表我在本站登录的发布者身份，用于管理归属于此账号的软件。后续每次调用都读取这个 connection.json，无需临时会话文件，也无需回网页反复复制提示词。本站 Agent 发布 API：\n${apiBase}\n按 Skill 使用 Authorization: Bearer <token> 调用，无需我的 Cookie 或账号密码。\n\n3. 完成后告诉我 Skill 已安装并可复用。以后我说“上传这个项目”或“发布这个访问地址”时，直接调用已安装的 Skill，识别现有软件、版本、安装包或访问地址并完成发布；必要信息缺失时再问我。\n\n发布后返回软件、版本和完整访问或下载链接；安装包同时核对大小与 SHA-256 摘要。`;
 }
 async function copyAgentPrompt() {
   const text = $('agentPromptText').value;
@@ -223,21 +211,21 @@ async function copyAgentPrompt() {
   const copied = await copyText(text, $('agentPromptCopy'));
   if ($('agentPublishDialog').open) {
     $('agentPromptStatus').classList.toggle('copy-failed', !copied);
-    $('agentPromptStatus').textContent = copied ? '提示词已复制。请粘贴给你信任的 Agent，并先确认它已阅读 Skill。' : '自动复制未完成。请在下方选中完整提示词手动复制，或点击“复制提示词”重试。';
+    $('agentPromptStatus').textContent = copied ? '安装提示词已复制。粘贴给 Agent 安装一次，以后直接说“上传这个项目”或“发布这个访问地址”。' : '自动复制未完成。请在下方选中完整安装提示词手动复制，或点击“复制安装提示词”重试。';
     if (!copied) { $('agentPromptText').focus(); $('agentPromptText').select(); }
   }
   return copied;
 }
 async function generateAgentPrompt() {
   const dialog = $('agentPublishDialog'), ticket = ++state.agentPromptTicket, userId = state.user?.id;
-  $('agentPromptText').value = ''; $('agentPromptField').hidden = true; $('agentPromptExpiry').hidden = true;
+  $('agentPromptText').value = ''; $('agentPromptField').hidden = true; $('agentPromptConnection').hidden = true;
   $('agentPromptCopy').disabled = true; $('agentPromptRetry').disabled = true;
-  $('agentPromptStatus').classList.remove('copy-failed'); $('agentPromptStatus').textContent = '正在获取 30 分钟发布授权，请稍候…';
+  $('agentPromptStatus').classList.remove('copy-failed'); $('agentPromptStatus').textContent = '正在获取发布连接并生成安装提示词…';
   try {
     const data = await api('/api/v1/browser/agent-publish/prompt', { method: 'POST' });
     if (ticket !== state.agentPromptTicket || !dialog.open || state.user?.id !== userId) return;
     $('agentPromptText').value = buildAgentPrompt(data); $('agentPromptField').hidden = false;
-    $('agentPromptExpiry').textContent = `授权到期：${date(data.expiresUtc)}。关闭此窗口后，页面不再保留提示词。`; $('agentPromptExpiry').hidden = false;
+    $('agentPromptConnection').textContent = '安装后的 Skill 将保存本站连接，可长期复用。'; $('agentPromptConnection').hidden = false;
     $('agentPromptCopy').disabled = false; $('agentPromptRetry').disabled = false;
     $('agentPromptStatus').textContent = '提示词已生成，正在尝试复制…';
     await copyAgentPrompt();
@@ -362,7 +350,7 @@ async function updateStatus(id, status, rejectionReason = null) {
 async function renderMarket(ticket, target) {
   const result = await api('/api/v1/distribution/market');
   if (ticket !== state.renderTicket) return;
-  const wrap = el('div'); wrap.append(pageHeading('应用目录', '发现团队的软件，无需登录即可浏览和下载。'));
+  const wrap = el('div'); wrap.append(pageHeading('应用目录', '发现团队的软件，无需登录即可访问或下载。'));
   const toolbar = el('div', 'market-toolbar'), search = el('input', 'filter-control'); search.type = 'search'; search.placeholder = '搜索应用、简介或发布者'; search.setAttribute('aria-label', '搜索应用');
   const count = el('span', 'muted'); toolbar.append(search, count); wrap.append(toolbar);
   const grid = el('section', 'market-grid'); grid.setAttribute('aria-label', '所有应用');
@@ -377,9 +365,13 @@ async function renderMarket(ticket, target) {
       const publisher = el('p', 'market-publisher', `发布者 · ${item.publisher || '—'}`);
       card.append(top, el('h2', '', item.name), description, publisher);
       if (item.release) {
-        const download = el('a', 'button primary full-width', '↓ 下载'); download.href = item.release.downloadUrl; download.setAttribute('download', item.release.fileName);
-        card.append(el('p', 'market-file', `${size(item.release.size)} · ${item.release.fileName}`), download);
-      } else { const unavailable = button('暂无安装包', 'button secondary full-width'); unavailable.disabled = true; card.append(el('p', 'market-file', '等待发布者上传'), unavailable); }
+        const isLink = item.release.kind === 'link', address = item.release.url || item.release.downloadUrl;
+        const action = el('a', 'button primary full-width', isLink ? '访问应用' : '↓ 下载'); action.href = isLink ? address : item.release.downloadUrl;
+        if (isLink) { action.target = '_blank'; action.rel = 'noopener noreferrer'; }
+        else action.setAttribute('download', item.release.fileName);
+        const info = el('p', 'market-file', isLink ? address : `${size(item.release.size)} · ${item.release.fileName}`); if (isLink) info.title = address;
+        card.append(info, action);
+      } else { const unavailable = button('暂无发布内容', 'button secondary full-width'); unavailable.disabled = true; card.append(el('p', 'market-file', '等待发布者发布'), unavailable); }
       grid.append(card);
     }
     if (!items.length) grid.append(empty('▦', query ? '没有找到匹配的应用' : '应用目录还没有软件', query ? '试试其他名称或发布者。' : '发布者可从右上角“开发者后台”进入工作台，登记并发布软件。'));
@@ -389,17 +381,22 @@ async function renderMarket(ticket, target) {
 
 async function renderDistribution(ticket) {
   if (ticket !== state.renderTicket) return;
-  const wrap = el('div'); wrap.append(pageHeading('开发者后台', '手动上传安装包，或复制提示词让 AI Agent 按 Skill 完成发布。', [button('AI 上传 / 复制 Agent 提示词', 'button secondary agent-publish-trigger', openAgentPublish)]));
+  const wrap = el('div'); wrap.append(pageHeading('开发者后台', '发布安装包或访问地址，也可以安装 Skill 让 Agent 直接发布。', [button('安装发布 Skill / 复制安装提示词', 'button secondary agent-publish-trigger', openAgentPublish)]));
   if (!state.software.length) { const card = el('section', 'card'); card.append(empty('↥', '先登记一款软件', '登记后即可在这里发布版本。', button('登记软件', 'button primary', () => openSoftware()))); wrap.append(card); $('content').replaceChildren(wrap); return; }
   const panel = el('section', 'card release-publish'), form = el('form'), fields = el('div', 'release-fields');
   const choices = select(softwareOptions(false), state.distributionSoftwareId || state.software[0].id); if (!choices.value) choices.value = state.software[0].id;
+  choices.name = 'softwareId';
+  const kindLabel = el('label', 'field release-kind', '发布方式'), kind = select([['package', '安装包'], ['link', '访问地址']], 'package'); kind.name = 'publishKind'; kindLabel.append(kind);
   const softwareLabel = el('label', 'field', '软件'); softwareLabel.append(choices);
-  const versionLabel = el('label', 'field', '版本号'), version = el('input'); version.required = true; version.maxLength = 40; version.placeholder = '例如 1.0.0'; version.pattern = '[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(\\.[0-9]{1,9})?'; versionLabel.append(version);
-  const fileLabel = el('label', 'field', '安装包'), file = el('input'); file.type = 'file'; file.required = true; file.accept = '.exe,.msi,.msix,.msixbundle,.zip,.7z'; fileLabel.append(file);
-  fields.append(softwareLabel, versionLabel); const note = el('p', 'muted', '支持 EXE、MSI、MSIX、MSIXBundle、ZIP、7Z，单个最多 1 GiB。同一版本不能覆盖，更新时请使用新版本号。');
+  const versionLabel = el('label', 'field', '版本号'), version = el('input'); version.name = 'version'; version.required = true; version.maxLength = 40; version.placeholder = '例如 1.0.0'; version.pattern = '[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(\\.[0-9]{1,9})?'; versionLabel.append(version);
+  const fileLabel = el('label', 'field', '安装包'), file = el('input'); file.name = 'package'; file.type = 'file'; file.required = true; file.accept = '.exe,.msi,.msix,.msixbundle,.zip,.7z'; fileLabel.append(file);
+  const urlLabel = el('label', 'field', '访问地址'), url = el('input'); url.name = 'url'; url.type = 'url'; url.maxLength = 2048; url.placeholder = 'https://example.com/app'; urlLabel.append(url);
+  fields.append(softwareLabel, versionLabel); const note = el('p', 'muted');
   const error = el('p', 'form-error'); error.hidden = true; error.setAttribute('role', 'alert');
   const publish = el('button', 'button primary', '上传并发布'); publish.type = 'submit'; const progress = el('p', 'muted'); progress.setAttribute('role', 'status');
-  form.append(fields, fileLabel, note, error, publish, progress); panel.append(el('h2', '', '发布新版本'), form); wrap.append(panel);
+  const updateKind = () => { const isLink = kind.value === 'link'; fileLabel.hidden = isLink; file.required = !isLink; file.disabled = isLink; urlLabel.hidden = !isLink; url.required = isLink; url.disabled = !isLink; publish.textContent = isLink ? '发布访问地址' : '上传并发布'; note.textContent = isLink ? '发布 HTTP 或 HTTPS 访问地址，访客可从应用目录直接打开。请为更新使用新版本号。' : '支持 EXE、MSI、MSIX、MSIXBundle、ZIP、7Z，单个最多 1 GiB。同一版本不能覆盖，更新时请使用新版本号。'; };
+  kind.addEventListener('change', updateKind); updateKind();
+  form.append(kindLabel, fields, fileLabel, urlLabel, note, error, publish, progress); panel.append(el('h2', '', '发布新版本'), form); wrap.append(panel);
   const history = el('section', 'card release-history'); wrap.append(history); $('content').replaceChildren(wrap);
   let historyTicket = 0;
   const load = async () => {
@@ -408,20 +405,31 @@ async function renderDistribution(ticket) {
       const data = await api(`/api/v1/distribution/software/${encodeURIComponent(choices.value)}/releases`);
       if (request !== historyTicket || ticket !== state.renderTicket) return;
       history.replaceChildren(el('h2', '', '已发布版本'));
-      if (!data.items.length) history.append(el('p', 'muted', '尚未发布版本，上传后会自动出现在应用市场。'));
-      for (const release of data.items) { const row = el('div', 'release-row'), copy = el('div'); copy.append(el('strong', '', `v${release.version}`), el('p', 'muted', `${release.fileName} · ${size(release.size)} · ${date(release.publishedUtc)}`)); const link = el('a', 'button secondary compact', '下载安装包'); link.href = release.downloadUrl; link.setAttribute('download', release.fileName); row.append(copy, link); history.append(row); }
+      if (!data.items.length) history.append(el('p', 'muted', '尚未发布版本，发布后会自动出现在应用目录。'));
+      for (const release of data.items) {
+        const row = el('div', 'release-row'), copy = el('div'), isLink = release.kind === 'link', address = release.url || release.downloadUrl;
+        copy.append(el('strong', '', `v${release.version}`), el('p', 'muted', isLink ? `访问地址 · ${address} · ${date(release.publishedUtc)}` : `${release.fileName} · ${size(release.size)} · ${date(release.publishedUtc)}`));
+        const link = el('a', 'button secondary compact', isLink ? '访问应用' : '下载安装包'); link.href = isLink ? address : release.downloadUrl;
+        if (isLink) { link.target = '_blank'; link.rel = 'noopener noreferrer'; } else link.setAttribute('download', release.fileName);
+        row.append(copy, link); history.append(row);
+      }
     } catch (failure) { if (request === historyTicket && ticket === state.renderTicket) history.replaceChildren(errorCard(failure, load)); }
   };
   choices.addEventListener('change', load);
   form.addEventListener('submit', async event => {
     event.preventDefault(); error.hidden = true;
-    if (!file.files[0] || file.files[0].size === 0 || file.files[0].size > 1073741824) { error.textContent = '请选择非空安装包，最多 1 GiB。'; error.hidden = false; return; }
-    const data = new FormData(); data.append('version', version.value.trim()); data.append('package', file.files[0]); const id = choices.value;
-    choices.disabled = version.disabled = file.disabled = true;
-    progress.textContent = '正在上传和保存，请保持此页面打开…';
-    try { await busy(publish, () => api(`/api/v1/distribution/software/${encodeURIComponent(id)}/releases`, { method: 'POST', body: data }), '正在发布…'); version.value = ''; file.value = ''; progress.textContent = '发布成功，应用市场已更新。'; toast('安装包已发布。'); await load(); }
+    const isLink = kind.value === 'link';
+    if (isLink) { try { const address = new URL(url.value.trim()); if (!['http:', 'https:'].includes(address.protocol)) throw new Error(); } catch { error.textContent = '请输入有效的 HTTP 或 HTTPS 访问地址。'; error.hidden = false; return; } }
+    else if (!file.files[0] || file.files[0].size === 0 || file.files[0].size > 1073741824) { error.textContent = '请选择非空安装包，最多 1 GiB。'; error.hidden = false; return; }
+    let data;
+    if (isLink) data = { version: version.value.trim(), url: url.value.trim() };
+    else { data = new FormData(); data.append('version', version.value.trim()); data.append('package', file.files[0]); }
+    const id = choices.value;
+    choices.disabled = kind.disabled = version.disabled = file.disabled = url.disabled = true;
+    progress.textContent = isLink ? '正在发布访问地址…' : '正在上传和保存，请保持此页面打开…';
+    try { await busy(publish, () => api(`/api/v1/distribution/software/${encodeURIComponent(id)}/${isLink ? 'links' : 'releases'}`, { method: 'POST', body: data }), '正在发布…'); version.value = ''; if (isLink) url.value = ''; else file.value = ''; progress.textContent = '发布成功，应用目录已更新。'; toast(isLink ? '访问地址已发布。' : '安装包已发布。'); await load(); }
     catch (failure) { progress.textContent = ''; error.textContent = failure.message; error.hidden = false; }
-    finally { choices.disabled = version.disabled = file.disabled = false; }
+    finally { choices.disabled = kind.disabled = version.disabled = false; updateKind(); }
   });
   await load();
 }
@@ -433,14 +441,14 @@ function renderAccount(ticket) {
   const inputs = {};
   for (const [name, title, placeholder, autocomplete] of [['currentPassword', '当前密码', '输入当前密码', 'current-password'], ['newPassword', '新密码', '输入新密码', 'new-password'], ['confirmPassword', '确认新密码', '再次输入新密码', 'new-password']]) { const label = el('label', 'field', title), input = el('input'); input.type = 'password'; input.name = name; input.required = true; input.minLength = 1; input.maxLength = 128; input.autocomplete = autocomplete; input.placeholder = placeholder; label.append(input); form.append(label); inputs[name] = input; }
   const error = el('p', 'form-error'); error.hidden = true; error.setAttribute('role', 'alert'); const submit = el('button', 'button primary', '保存新密码'); submit.type = 'submit'; form.append(error, submit);
-  form.addEventListener('submit', async event => { event.preventDefault(); error.hidden = true; if (inputs.newPassword.value !== inputs.confirmPassword.value) { error.textContent = '两次输入的新密码不一致。'; error.hidden = false; return; } try { await busy(submit, () => api('/api/v1/account/change-password', { method: 'POST', body: { currentPassword: inputs.currentPassword.value, newPassword: inputs.newPassword.value } })); form.reset(); state.csrf = null; toast('登录密码已更新。'); } catch (failure) { if (failure.status !== 401) { error.textContent = failure.message; error.hidden = false; } } }); password.append(form); grid.append(profile, password); wrap.append(grid); $('content').replaceChildren(wrap);
+  form.addEventListener('submit', async event => { event.preventDefault(); error.hidden = true; if (inputs.newPassword.value !== inputs.confirmPassword.value) { error.textContent = '两次输入的新密码不一致。'; error.hidden = false; return; } try { await busy(submit, () => api('/api/v1/account/change-password', { method: 'POST', body: { currentPassword: inputs.currentPassword.value, newPassword: inputs.newPassword.value } })); form.reset(); toast('登录密码已更新。'); } catch (failure) { if (failure.status !== 401) { error.textContent = failure.message; error.hidden = false; } } }); password.append(form); grid.append(profile, password); wrap.append(grid); $('content').replaceChildren(wrap);
 }
-async function logout() { try { await api('/api/v1/account/logout', { method: 'POST' }); state.user = null; state.software = []; state.csrf = null; $('authPassword').value = ''; navigate('catalog'); toast('已退出登录。'); } catch (error) { report(error); } }
+async function logout() { try { await api('/api/v1/account/logout', { method: 'POST' }); state.user = null; state.software = []; $('authPassword').value = ''; navigate('catalog'); toast('已退出登录。'); } catch (error) { report(error); } }
 
 $('authToggle').addEventListener('click', () => { state.register = !state.register; $('authTitle').textContent = state.register ? '创建发布者账号' : '欢迎回来'; $('authSubtitle').textContent = state.register ? '创建账号，开始管理你的软件与反馈。' : '登录账号，查看你的软件和用户反馈。'; $('authSubmit').textContent = state.register ? '创建账号并登录 →' : '登录管理中心 →'; $('authSwitchText').textContent = state.register ? '已经有账号？' : '还没有账号？'; $('authToggle').textContent = state.register ? '返回登录' : '创建账号'; $('authPassword').autocomplete = state.register ? 'new-password' : 'current-password'; showError('authError', ''); });
 $('authForm').addEventListener('submit', async event => {
   event.preventDefault(); showError('authError', '');
-  try { await busy($('authSubmit'), async () => { await api(`/api/v1/account/${state.register ? 'register' : 'login'}`, { method: 'POST', body: { username: $('authUsername').value.trim(), password: $('authPassword').value } }); state.csrf = null; $('authPassword').value = ''; await renderRoute(); }); }
+  try { await busy($('authSubmit'), async () => { await api(`/api/v1/account/${state.register ? 'register' : 'login'}`, { method: 'POST', body: { username: $('authUsername').value.trim(), password: $('authPassword').value } }); $('authPassword').value = ''; await renderRoute(); }); }
   catch (error) { showError('authError', error.message); }
 });
 $('softwareForm').addEventListener('submit', async event => {

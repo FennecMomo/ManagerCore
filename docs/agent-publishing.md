@@ -1,15 +1,15 @@
-# 让 Agent 发布本地软件产物
+# 一次安装，让 Agent直接发布项目
 
-发布者在网页“开发者后台”点击“AI 上传 / 复制 Agent 提示词”。提示包含服务地址、30分钟有效的发布 token和过期时间；将提示交给正在处理本地项目的 Agent即可在这次授权范围内发布，不需要交出账号密码或浏览器 Cookie。
+在网页“开发者后台”点击“安装发布 Skill / 复制安装提示词”，首次把提示交给本地 Agent。它会下载 Skill、安装到自己的用户级技能目录，并将 `{server,token}` 保存为已安装 Skill目录下的 `connection.json`。之后直接让 Agent“把当前项目发布到 ManagerCore”即可，不需要反复回网页复制。
 
-Agent从提示指定的同一服务下载 `GET /api/v1/browser/skills/managercore-publish/download`，解压到临时目录，先读取包内 `managercore-publish/SKILL.md`，再读取其引用的 API说明和 Python helper。也可直接查看 `GET /api/v1/browser/skills/managercore-publish/SKILL.md`。这是一份项目提供的可下载 Skill，不安装到全局 Skill目录。
+Skill ZIP地址为 `GET /api/v1/browser/skills/managercore-publish/download`，包含 `managercore-publish/SKILL.md`、`scripts/publish.py` 和 `references/api.md`。Codex通常安装到 `$CODEX_HOME/skills/managercore-publish` 或 `~/.codex/skills/managercore-publish`；其他 Agent使用自己的用户级 skills目录。无需永久修改其他环境配置，更新 Skill时保留连接文件即可。
 
-会话 JSON须保存在仓库之外的临时私有目录；不要把复制提示、token或session.json提交到 Git、写入发行包或放到普通日志。helper使用 `python scripts/publish.py --session 私有会话文件 list/create/publish`，只依赖 Python3.10+ 标准库，不接受其他 server覆盖、不跟随重定向、不打印 token。授权过期后需重新在网页生成提示。
+连接没有到期时间，退出网页、改密或重置密码都不会使其失效。它通过 Bearer标识发布者，不需要 Cookie/CSRF。连接文件保留在已安装 Skill目录，不放进项目仓库或输出实际 token。Agent所在电脑须能访问服务地址；内网站点使用本机或同网络内的 Agent。
 
-token在每个请求开始时验权；开始时有效的上传可继续完成，过期后不能再启动新的查询或上传。退出浏览器不会撤销已签发 token，改密或管理员重置密码会使其失效。Agent必须能访问提示中的服务地址；`root.internal` 的本机 hosts和 LAN网络不会自动提供给云端 Agent，无法访问时应使用同一局域网内可访问服务的本机 Agent，不要换成其他 origin或转发凭证。
+“上传项目”会优先使用现有发行包；如果是源码项目，Agent可按用户意图构建，或将实际需要的内容打成本地ZIP后发布。它复用项目既有版本，不擅自加版本号；缺少必要的软件身份、版本或构建信息时再询问，已有发布授权不重复确认。
 
-Agent应从现有构建和发行说明确认稳定软件标识、版本号与实际产物，不能直接压缩源码、私有配置或用户资料。已有明确发布授权不需要再重复确认；若项目没有明确的构建方式、产物或稳定标识，应先补齐这些信息。软件按 owner/softwareKey复用，不能按同名猜测归属，创建操作不会覆盖已有软件名称或简介。
+也可以发布应用访问地址，例如 `http://intranet:8080`。文件与访问地址都登记到应用的版本历史，目录中的访问地址直接打开站点；链接版本无需上传文件、下载页面或计算哈希。
 
-发布前会计算安装包大小和 SHA-256并查询历史；相同版本同内容直接复用，不同内容停止。上传成功仍会读取历史核验 ID、版本、大小、哈希和下载地址，可选匿名完整下载再核对哈希。上传超时或冲突后仅查询恢复，不盲目重发、不覆盖、不自动增加版本号。确认成功后 Agent应报告软件、版本、大小、SHA-256和可用下载地址，并删除临时会话文件。
+helper默认读取自身 Skill根目录的连接，支持 `list / create / publish / link`，仅依赖 Python3.10+ 标准库；`--connection PATH` 与旧的 `--session PATH` 可选。文件同版本同哈希复用，链接同版本同URL复用，类型或内容不同则说明冲突。上传超时后查询恢复，未确认结果不会报成功。
 
-接口与命令完整说明位于可下载 Skill的 `references/api.md`；源文件位于仓库 [managercore-publish](../skills/managercore-publish/SKILL.md)。普通网页上传仍使用原有会话与 CSRF；Agent短期发布权限只用于本次用户授权的发行操作。
+命令和 API细节见仓库 [managercore-publish Skill](../skills/managercore-publish/SKILL.md) 及其 `references/api.md`。

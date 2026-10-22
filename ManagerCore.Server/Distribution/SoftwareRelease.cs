@@ -11,5 +11,6 @@ public sealed class SoftwareRelease
     public string FileName { get; set; } = "";
     public long Size { get; set; }
     public string Sha256 { get; set; } = "";
+    public string? ExternalUrl { get; set; }
     public DateTime PublishedUtc { get; set; } = DateTime.UtcNow;
 }

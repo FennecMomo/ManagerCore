@@ -8,15 +8,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ManagerCore.Server.AgentPublishing;
 
-public sealed record AgentPublishGrant(string OwnerId, string SecurityStamp, DateTimeOffset ExpiresUtc);
+public sealed record AgentPublishGrant(string OwnerId);
 
-public sealed class AgentPublishSessions(IDataProtectionProvider protection, TimeProvider clock)
+public sealed class AgentPublishSessions(IDataProtectionProvider protection)
 {
     private readonly IDataProtector protector = protection.CreateProtector("ManagerCore.AgentPublish.Session.v1");
-    public (string Token, DateTimeOffset ExpiresUtc) Create(IdentityUser user)
+    public string Create(IdentityUser user)
     {
-        var grant = new AgentPublishGrant(user.Id, user.SecurityStamp ?? "", clock.GetUtcNow().AddMinutes(30));
-        return (protector.Protect(JsonSerializer.Serialize(grant)), grant.ExpiresUtc);
+        return protector.Protect(JsonSerializer.Serialize(new AgentPublishGrant(user.Id)));
     }
     public async Task<ClaimsPrincipal?> AuthenticateAsync(HttpContext http, PlatformDbContext db)
     {
@@ -29,9 +28,9 @@ public sealed class AgentPublishSessions(IDataProtectionProvider protection, Tim
         AgentPublishGrant? grant;
         try { grant = JsonSerializer.Deserialize<AgentPublishGrant>(protector.Unprotect(token)); }
         catch (Exception ex) when (ex is CryptographicException or JsonException or FormatException) { return null; }
-        if (grant is null || grant.ExpiresUtc <= clock.GetUtcNow() || string.IsNullOrEmpty(grant.SecurityStamp)) return null;
+        if (grant is null || string.IsNullOrWhiteSpace(grant.OwnerId)) return null;
         var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == grant.OwnerId, http.RequestAborted);
-        if (user is null || user.SecurityStamp != grant.SecurityStamp) return null;
+        if (user is null) return null;
         return new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id), new Claim(ClaimTypes.Name, user.UserName ?? "")], "AgentPublish"));
     }
 }

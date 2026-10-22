@@ -13,7 +13,7 @@ const mePath = '/api/v1/account/me';
 const promptPath = '/api/v1/browser/agent-publish/prompt';
 function promptData() {
   return {
-    token: 'unit-test-agent-publish-token', expiresUtc: new Date(Date.now() + 30 * 60_000).toISOString(),
+    token: 'unit-test-agent-publish-token', expiresUtc: null,
     skillPath: '/api/v1/browser/skills/managercore-publish/SKILL.md',
     downloadPath: '/api/v1/browser/skills/managercore-publish/download',
     apiBase: '/api/v1/agent/publish', skillName: 'managercore-publish'
@@ -26,8 +26,9 @@ const software = {
 };
 const publicItem = {
   ...software, publisher: 'publisher_test',
-  release: { version: '1.2.3', fileName: 'catalog-test.zip', size: 1024, downloadUrl: '/api/v1/distribution/downloads/test-package' }
+  release: { kind: 'package', version: '1.2.3', fileName: 'catalog-test.zip', size: 1024, downloadUrl: '/api/v1/distribution/downloads/test-package' }
 };
+const linkRelease = { kind: 'link', version: '2.0.0', url: 'https://apps.example.test/catalog', downloadUrl: 'https://apps.example.test/catalog', publishedUtc: '2026-10-22T00:00:00Z' };
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
@@ -47,7 +48,7 @@ async function until(predicate, description) {
 async function flush() {
   for (let attempt = 0; attempt < 6; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
 }
-async function fixture({ hash = '', authenticated = false, clipboard = 'success' } = {}) {
+async function fixture({ hash = '', authenticated = false, clipboard = 'success', marketItems = [publicItem], releases = [] } = {}) {
   const window = new Window({
     url: `http://managercore.test/${hash}`,
     settings: {
@@ -59,7 +60,7 @@ async function fixture({ hash = '', authenticated = false, clipboard = 'success'
     }
   });
   const calls = [], copies = [], fallbackCopies = [];
-  const control = { authenticated, meOverride: null, promptOverride: null, fallbackCopyResult: false };
+  const control = { authenticated, meOverride: null, promptOverride: null, fallbackCopyResult: false, marketItems, releases: [...releases] };
   Object.defineProperty(window.navigator, 'clipboard', {
     configurable: true,
     value: clipboard === 'missing' ? undefined : { async writeText(text) { if (clipboard === 'reject') throw new Error('clipboard unavailable'); copies.push(text); } }
@@ -74,30 +75,39 @@ async function fixture({ hash = '', authenticated = false, clipboard = 'success'
     assert.equal(url.origin, 'http://managercore.test', 'unexpected external network');
     const path = url.pathname;
     const method = options.method || 'GET';
-    calls.push({ path, method, headers: options.headers || {}, body: options.body });
-    if (path === marketPath) return json({ items: [publicItem] });
+    calls.push({ path, method, headers: options.headers || {}, body: options.body, credentials: options.credentials });
+    if (path === marketPath) return json({ items: control.marketItems });
     if (path === mePath) {
       if (control.meOverride) return control.meOverride();
       return control.authenticated ? json({ id: 'publisher-test-id', username: 'publisher_test' }) : json({ detail: '请先登录。' }, 401);
     }
-    if (path === '/api/v1/account/csrf') return json({ token: 'unit-test-csrf' });
     if (path === promptPath) {
-      assert.equal(method, 'POST'); assert.equal(options.headers['X-CSRF-Token'], 'unit-test-csrf');
+      assert.equal(method, 'POST'); assert.equal(options.headers['X-CSRF-Token'], undefined);
       if (control.promptOverride) return control.promptOverride();
       return control.authenticated ? json(promptData()) : json({ detail: '请先登录。' }, 401);
     }
     if (path === '/api/v1/account/login' || path === '/api/v1/account/register') {
-      assert.equal(options.headers['X-CSRF-Token'], 'unit-test-csrf');
+      assert.equal(options.headers['X-CSRF-Token'], undefined);
       control.authenticated = true;
       return json({ id: 'publisher-test-id', username: 'publisher_test' });
     }
     if (path === '/api/v1/account/logout') {
-      assert.equal(options.headers['X-CSRF-Token'], 'unit-test-csrf');
+      assert.equal(options.headers['X-CSRF-Token'], undefined);
       control.authenticated = false;
       return json({ ok: true });
     }
     if (path === '/api/v1/software') return json({ items: [software] });
-    if (path === '/api/v1/distribution/software/test-software/releases') return json({ items: [] });
+    if (path === '/api/v1/distribution/software/test-software/releases') {
+      if (method === 'GET') return json({ items: control.releases });
+      assert.equal(method, 'POST'); assert.ok(options.body instanceof window.FormData);
+      const release = { kind: 'package', version: options.body.get('version'), fileName: options.body.get('package').name, size: options.body.get('package').size, downloadUrl: '/api/v1/distribution/downloads/uploaded-package', publishedUtc: new Date().toISOString() };
+      control.releases.unshift(release); control.marketItems = [{ ...publicItem, release }]; return json(release);
+    }
+    if (path === '/api/v1/distribution/software/test-software/links') {
+      assert.equal(method, 'POST'); assert.equal(options.headers['Content-Type'], 'application/json');
+      const body = JSON.parse(options.body), release = { kind: 'link', version: body.version, url: body.url, downloadUrl: body.url, publishedUtc: new Date().toISOString() };
+      control.releases.unshift(release); control.marketItems = [{ ...publicItem, release }]; return json(release);
+    }
     throw new Error(`Unexpected mocked request: ${method} ${path}`);
   };
   window.document.write(html);
@@ -156,12 +166,13 @@ test('点击开发者后台进入 distribution；匿名 me 401 后显示登录',
   } finally { await f.close(); }
 });
 
-test('登录成功返回发布分发页，保留原目标且发送 CSRF', async () => {
+test('登录成功返回发布分发页，保留原目标且无需额外CSRF请求', async () => {
   const f = await fixture({ hash: '#distribution' });
   try {
     await until(() => f.visible('auth'), 'login'); await login(f);
     assert.equal(f.window.location.hash, '#distribution'); assert.equal(f.visible('auth'), false);
     assert.equal(f.count('/api/v1/account/login'), 1); assert.equal(f.count(mePath), 2);
+    assert.equal(f.count('/api/v1/account/csrf'), 0);
     assert.equal(f.get('headerUsername').textContent, 'publisher_test');
   } finally { await f.close(); }
 });
@@ -245,7 +256,7 @@ test('开发者后台入口已改名，实际上传并发布动作保持', async
   } finally { await f.close(); }
 });
 
-test('AI 上传即时打开加载窗口，CSRF授权后生成完整本站提示词并复制', async () => {
+test('安装Skill即时打开窗口，生成长期连接的完整安装提示词并复制', async () => {
   const f = await fixture({ hash: '#distribution', authenticated: true });
   try {
     await waitDistribution(f);
@@ -259,13 +270,16 @@ test('AI 上传即时打开加载窗口，CSRF授权后生成完整本站提示�
     await until(() => f.copies.length === 1, 'automatic clipboard copy');
     const text = f.get('agentPromptText').value;
     for (const path of [data.skillPath, data.downloadPath, data.apiBase]) assert.ok(text.includes(`http://managercore.test${path}`));
-    assert.ok(text.includes(JSON.stringify({ server: 'http://managercore.test', token: data.token, expiresUtc: data.expiresUtc }, null, 2)));
-    assert.match(text, /先 GET 下载/); assert.match(text, /解包并阅读/); assert.match(text, /脚本禁止直接执行/);
-    assert.match(text, /Authorization: Bearer/); assert.match(text, /缺少安装包.*先向我询问/);
-    assert.match(text, /版本号.*大小.*SHA-256.*下载 URL/); assert.match(text, /30 分钟/);
+    assert.ok(text.includes(JSON.stringify({ server: 'http://managercore.test', token: data.token }, null, 2)));
+    assert.match(text, /GET 下载 Skill ZIP/); assert.match(text, /解包并阅读/); assert.match(text, /用户级 skills 目录/);
+    assert.match(text, /CODEX_HOME\/skills/); assert.match(text, /~\/\.codex\/skills/); assert.match(text, /持久保存 connection\.json/);
+    assert.match(text, /Authorization: Bearer/); assert.match(text, /长期有效/); assert.match(text, /登录的发布者身份/);
+    assert.match(text, /上传这个项目/); assert.match(text, /发布这个访问地址/); assert.match(text, /无需回网页反复复制/);
+    assert.match(text, /大小与 SHA-256/); assert.doesNotMatch(text, /expiresUtc|30 分钟|禁止直接执行|授权到期/);
     assert.doesNotMatch(text, /must-not-be-copied|private-password|publisher_test|[CE]:\\/);
     assert.equal(f.copies[0], text); assert.match(f.get('agentPromptStatus').textContent, /已复制/);
     assert.equal(f.window.localStorage.length, 0); assert.equal(f.window.sessionStorage.length, 0);
+    assert.equal(f.count('/api/v1/account/csrf'), 0); assert.match(f.get('agentPublishTitle').textContent, /安装发布 Skill/);
   } finally { await f.close(); }
 });
 
@@ -285,7 +299,7 @@ test('全部复制渠道失败明确手动复制，点击复制可以重试', as
   try {
     await waitDistribution(f); clickAgentPrompt(f); await waitPrompt(f);
     await until(() => f.get('agentPromptStatus').textContent.includes('手动复制'), 'manual copy guidance');
-    assert.equal(f.get('agentPromptCopy').textContent, '复制提示词'); assert.doesNotMatch(f.get('agentPromptStatus').textContent, /已复制/);
+    assert.equal(f.get('agentPromptCopy').textContent, '复制安装提示词'); assert.doesNotMatch(f.get('agentPromptStatus').textContent, /已复制/);
     assert.equal(f.get('agentPromptText').readOnly, true); assert.ok(f.get('agentPromptText').value);
     f.control.fallbackCopyResult = true; f.get('agentPromptCopy').click();
     await until(() => f.get('agentPromptStatus').textContent.includes('已复制'), 'retry copy succeeds');
@@ -336,6 +350,80 @@ test('关闭窗口立即清除提示词，迟到授权响应不恢复令牌', as
     pending.resolve(json(promptData())); await flush();
     assert.equal(f.get('agentPublishDialog').open, false); assert.equal(f.get('agentPromptText').value, '');
     assert.equal(f.copies.length, 1); assert.equal(f.visible('catalog'), true);
+  } finally { await f.close(); }
+});
+
+test('市场链接应用显示访问应用并新标签打开，安装包仍是下载', async () => {
+  const f = await fixture({ marketItems: [publicItem, { ...publicItem, id: 'link-app', name: '网页应用', release: linkRelease }] });
+  try {
+    await waitCatalog(f);
+    const cards = f.get('catalogContent').querySelectorAll('.market-card');
+    const packageAction = cards[0].querySelector('a'), linkAction = cards[1].querySelector('a');
+    assert.equal(packageAction.getAttribute('download'), publicItem.release.fileName);
+    assert.equal(linkAction.textContent, '访问应用'); assert.equal(linkAction.getAttribute('href'), linkRelease.url);
+    assert.equal(linkAction.target, '_blank'); assert.equal(linkAction.hasAttribute('download'), false);
+    assert.match(cards[1].textContent, /https:\/\/apps\.example\.test\/catalog/); assert.doesNotMatch(cards[1].textContent, /undefined|NaN/);
+  } finally { await f.close(); }
+});
+
+test('访问地址模式无需安装包，JSON发布后历史和目录可直接访问', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f);
+    const form = f.get('content').querySelector('.release-publish form'), kind = form.elements.namedItem('publishKind');
+    kind.value = 'link'; kind.dispatchEvent(new f.window.Event('change'));
+    const url = form.elements.namedItem('url'), file = form.elements.namedItem('package');
+    assert.equal(url.required, true); assert.equal(url.disabled, false); assert.equal(file.required, false); assert.equal(file.disabled, true);
+    form.elements.namedItem('version').value = '2.0.0'; url.value = linkRelease.url;
+    assert.equal(form.querySelector('button[type=submit]').textContent, '发布访问地址');
+    form.dispatchEvent(new f.window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => f.get('content').querySelector('.release-row a')?.textContent === '访问应用', 'published link history');
+    const call = f.calls.find(call => call.path.endsWith('/links'));
+    assert.deepEqual(JSON.parse(call.body), { version: '2.0.0', url: linkRelease.url }); assert.equal(call.credentials, 'same-origin');
+    assert.equal(call.headers['X-CSRF-Token'], undefined); assert.equal(f.calls.filter(call => call.method === 'POST' && call.path.endsWith('/releases')).length, 0);
+    const historyLink = f.get('content').querySelector('.release-row a'); assert.equal(historyLink.target, '_blank'); assert.equal(historyLink.hasAttribute('download'), false);
+    clickHash(f, '#catalog'); await waitCatalog(f); assert.equal(f.get('catalogContent').querySelector('.market-card a').textContent, '访问应用');
+  } finally { await f.close(); }
+});
+
+test('安装包模式切换与multipart上传保持正常', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f);
+    const form = f.get('content').querySelector('.release-publish form'), kind = form.elements.namedItem('publishKind');
+    kind.value = 'link'; kind.dispatchEvent(new f.window.Event('change')); kind.value = 'package'; kind.dispatchEvent(new f.window.Event('change'));
+    const url = form.elements.namedItem('url'), file = form.elements.namedItem('package');
+    assert.equal(url.required, false); assert.equal(url.disabled, true); assert.equal(file.required, true); assert.equal(file.disabled, false);
+    assert.equal(form.querySelector('button[type=submit]').textContent, '上传并发布');
+    form.elements.namedItem('version').value = '3.0.0';
+    const transfer = new f.window.DataTransfer(); transfer.items.add(new f.window.File(['package-data'], 'desktop.zip', { type: 'application/zip' })); file.files = transfer.files;
+    form.dispatchEvent(new f.window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => f.get('content').querySelector('.release-row a')?.textContent === '下载安装包', 'published package history');
+    const call = f.calls.find(call => call.path.endsWith('/releases') && call.method === 'POST');
+    assert.equal(call.body.get('version'), '3.0.0'); assert.equal(call.body.get('package').name, 'desktop.zip'); assert.equal(call.headers['Content-Type'], undefined);
+    assert.equal(f.get('content').querySelector('.release-row a').getAttribute('download'), 'desktop.zip');
+  } finally { await f.close(); }
+});
+
+test('访问地址拒绝非HTTP地址，不发送发布请求', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true });
+  try {
+    await waitDistribution(f);
+    const form = f.get('content').querySelector('.release-publish form'), kind = form.elements.namedItem('publishKind'); kind.value = 'link'; kind.dispatchEvent(new f.window.Event('change'));
+    form.elements.namedItem('version').value = '2.0.0'; form.elements.namedItem('url').value = 'javascript:alert(1)';
+    form.dispatchEvent(new f.window.Event('submit', { bubbles: true, cancelable: true })); await flush();
+    assert.equal(f.calls.filter(call => call.path.endsWith('/links')).length, 0); assert.match(form.querySelector('.form-error').textContent, /HTTP 或 HTTPS/);
+  } finally { await f.close(); }
+});
+
+test('混合版本历史按访问地址和安装包显示对应操作', async () => {
+  const f = await fixture({ hash: '#distribution', authenticated: true, releases: [linkRelease, { ...publicItem.release, publishedUtc: '2026-10-22T00:00:00Z' }] });
+  try {
+    await waitDistribution(f); await until(() => f.get('content').querySelectorAll('.release-row').length === 2, 'mixed release history');
+    const rows = f.get('content').querySelectorAll('.release-row');
+    assert.match(rows[0].textContent, /访问地址/); assert.equal(rows[0].querySelector('a').textContent, '访问应用');
+    assert.match(rows[1].textContent, /catalog-test.zip/); assert.equal(rows[1].querySelector('a').textContent, '下载安装包');
+    assert.doesNotMatch(f.get('content').querySelector('.release-history').textContent, /undefined|NaN/);
   } finally { await f.close(); }
 });
 

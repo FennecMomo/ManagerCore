@@ -60,7 +60,7 @@ public sealed class DistributionTests
         var b = (await Api.CreateSoftware(bob, "未发布应用")).GetProperty("id").GetString()!;
         using (var forbidden = await Publish(bob, a, "1.0.0")) await Api.Expect(forbidden, HttpStatusCode.NotFound);
         using (var forbidden = await bob.GetAsync($"{Prefix}/software/{a}/releases")) await Api.Expect(forbidden, HttpStatusCode.NotFound);
-        using (var forbidden = await Publish(alice, a, "1.0.0", csrf: false)) await Api.Expect(forbidden, HttpStatusCode.BadRequest);
+        using (var publishedWithoutCsrf = await Publish(alice, a, "1.0.0", csrf: false)) await Api.Expect(publishedWithoutCsrf, HttpStatusCode.Created);
         using (var catalog = await anonymous.GetAsync($"{Prefix}/market")) await Api.Expect(catalog, HttpStatusCode.OK);
         using (var published = await Publish(alice, a, "1.10.0")) await Api.Expect(published, HttpStatusCode.Created);
         using (var older = await Publish(alice, a, "1.9.0")) await Api.Expect(older, HttpStatusCode.Created);
@@ -91,8 +91,8 @@ public sealed class DistributionTests
         using var client = restarted.CreateClient();
         using (var login = await Api.Mutate(client, HttpMethod.Post, "/api/v1/account/login", new { username = "market_alice", password = Api.Password })) await Api.Expect(login, HttpStatusCode.OK);
         using var history = await client.GetAsync($"{Prefix}/software/{a}/releases");
-        Assert.Equal(2, (await Api.Json(history)).GetProperty("items").GetArrayLength());
-        Assert.Equal(2, Directory.GetFiles(Path.Combine(app.DataDirectory, "packages")).Length);
+        Assert.Equal(3, (await Api.Json(history)).GetProperty("items").GetArrayLength());
+        Assert.Equal(3, Directory.GetFiles(Path.Combine(app.DataDirectory, "packages")).Length);
     }
 
     [Fact]

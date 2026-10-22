@@ -13,7 +13,7 @@ public sealed record AgentSoftwareInput(string SoftwareKey, string Name, string?
 public static class AgentPublishingModule
 {
     public const string ApiBase = "/api/v1/agent/publish";
-    public static IServiceCollection AddAgentPublishing(this IServiceCollection services) => services.AddSingleton<TimeProvider>(TimeProvider.System).AddSingleton<AgentPublishSessions>();
+    public static IServiceCollection AddAgentPublishing(this IServiceCollection services) => services.AddSingleton<AgentPublishSessions>();
     public static void MapAgentPublishing(this WebApplication app)
     {
         app.MapGet("/api/v1/browser/skills", () => Results.Ok(new { items = new[] { new { name = AgentSkillAssets.Name, version = ServerVersion.Current, skillPath = AgentSkillAssets.SkillPath, downloadPath = AgentSkillAssets.DownloadPath, sha256 = AgentSkillAssets.BundleSha256 } } })).AllowAnonymous();
@@ -22,11 +22,11 @@ public static class AgentPublishingModule
         app.MapPost("/api/v1/browser/agent-publish/prompt", async (HttpContext http, PlatformDbContext db, AgentPublishSessions sessions) =>
         {
             var owner = await db.Users.AsNoTracking().SingleAsync(x => x.Id == http.User.OwnerId());
-            var session = sessions.Create(owner);
-            return Results.Ok(new { token = session.Token, expiresUtc = session.ExpiresUtc, skillName = AgentSkillAssets.Name,
+            var connectionToken = sessions.Create(owner);
+            return Results.Ok(new { token = connectionToken, expiresUtc = (string?)null, skillName = AgentSkillAssets.Name,
                 skillPath = (http.Request.PathBase.Value ?? "") + AgentSkillAssets.SkillPath, downloadPath = (http.Request.PathBase.Value ?? "") + AgentSkillAssets.DownloadPath,
                 apiBase = (http.Request.PathBase.Value ?? "") + ApiBase });
-        }).RequireAuthorization().Csrf();
+        }).RequireAuthorization();
 
         // Bearer capabilities only apply here. Browser cookies never substitute for the grant.
         var agent = app.MapGroup(ApiBase).AddEndpointFilter(async (context, next) =>
@@ -34,7 +34,7 @@ public static class AgentPublishingModule
             var sessions = context.HttpContext.RequestServices.GetRequiredService<AgentPublishSessions>();
             var db = context.HttpContext.RequestServices.GetRequiredService<PlatformDbContext>();
             var principal = await sessions.AuthenticateAsync(context.HttpContext, db);
-            if (principal is null) return Api.Error(401, "Agent 发布凭据无效或已过期，请从开发者后台重新复制提示词。");
+            if (principal is null) return Api.Error(401, "Agent 连接资料无效，请检查本地 Skill 的连接配置。");
             context.HttpContext.User = principal;
             return await next(context);
         });
@@ -62,6 +62,15 @@ public static class AgentPublishingModule
             if (!await Owns(db, http, id)) return Results.NotFound();
             var items = await db.Releases.AsNoTracking().Where(x => x.SoftwareId == id).ToArrayAsync();
             return Results.Ok(new { items = items.OrderByDescending(x => Version.Parse(x.Version)).Select(DistributionModule.ReleaseView) });
+        });
+        agent.MapPost("/software/{id:guid}/links", async (Guid id, HttpContext http, PlatformDbContext db, CancellationToken token) =>
+        {
+            if (!await Owns(db, http, id)) return Results.NotFound();
+            if (!http.Request.HasJsonContentType()) return Api.Error(415, "请使用 JSON 发布访问地址。");
+            LinkReleaseInput? input;
+            try { input = await http.Request.ReadFromJsonAsync<LinkReleaseInput>(token); }
+            catch (JsonException) { return Api.Error(400, "访问地址 JSON 格式无效。"); }
+            return input is null ? Api.Error(400, "请填写版本和访问地址。") : await LinkPublishing.PublishAsync(id, input, db, token);
         });
         agent.MapPost("/software/{id:guid}/releases", async (Guid id, HttpContext http, PlatformDbContext db, PackageStorage storage, CancellationToken token) =>
         {

@@ -8,17 +8,17 @@ namespace ManagerCore.Server.Feedback;
 
 public static class FeedbackModule
 {
-    public static IServiceCollection AddFeedbackModule(this IServiceCollection services) => services.AddSingleton<AttachmentStorage>().AddSingleton<FeedbackWriteGate>().AddSingleton<SoftwareSubmissionLimiter>();
+    public static IServiceCollection AddFeedbackModule(this IServiceCollection services) => services.AddSingleton<AttachmentStorage>().AddSingleton<FeedbackWriteGate>();
     public static void MapFeedbackModule(this WebApplication app)
     {
         var publicApi = app.MapGroup("/api/v1/feedback");
-        publicApi.MapPost("/", Submit).RequireRateLimiting("feedback");
+        publicApi.MapPost("/", Submit);
         publicApi.MapGet("/{id:guid}", async (Guid id, HttpContext http, PlatformDbContext db) =>
         {
             var hash = FeedbackRules.TokenHash(http.Request.Headers["X-Feedback-Token"].ToString());
             var issue = await db.Feedback.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id);
             return issue is null || !FeedbackRules.TokenMatches(issue.TokenHash, hash) ? Results.NotFound() : Results.Ok(FeedbackRules.Receipt(issue));
-        }).RequireRateLimiting("feedback");
+        });
         publicApi.MapPost("/{id:guid}/close", async (Guid id, HttpContext http, PlatformDbContext db, FeedbackWriteGate writer, CancellationToken token) =>
         {
             var hash = FeedbackRules.TokenHash(http.Request.Headers["X-Feedback-Token"].ToString());
@@ -35,7 +35,7 @@ public static class FeedbackModule
                 return Results.Ok(FeedbackRules.Receipt(issue));
             }
             finally { writer.Gate.Release(); }
-        }).RequireRateLimiting("feedback");
+        });
 
         var manage = app.MapGroup("/api/v1/manage/feedback").RequireAuthorization();
         manage.MapGet("/", List);
@@ -49,7 +49,7 @@ public static class FeedbackModule
             var item = await Owned(db, http).AsNoTracking().Include(x => x.Software).Include(x => x.Attachments).SingleOrDefaultAsync(x => x.Id == id);
             return item is null ? Results.NotFound() : Results.Ok(Detail(item));
         });
-        manage.MapPatch("/{id:guid}/status", SetStatus).Csrf();
+        manage.MapPatch("/{id:guid}/status", SetStatus);
         manage.MapGet("/{id:guid}/attachments/{attachmentId:guid}", async (Guid id, Guid attachmentId, HttpContext http, PlatformDbContext db, AttachmentStorage storage) =>
         {
             var file = await db.Attachments.AsNoTracking().SingleOrDefaultAsync(x => x.Id == attachmentId && x.FeedbackId == id && x.Feedback.Software.OwnerId == http.User.OwnerId());
@@ -124,7 +124,7 @@ public static class FeedbackModule
         finally { writer.Gate.Release(); }
     }
 
-    private static async Task<IResult> Submit(HttpContext http, PlatformDbContext db, AttachmentStorage storage, FeedbackWriteGate writer, SoftwareSubmissionLimiter limiter, FeedbackRegistration registration, ILogger<FeedbackRecord> log, CancellationToken token)
+    private static async Task<IResult> Submit(HttpContext http, PlatformDbContext db, AttachmentStorage storage, FeedbackWriteGate writer, FeedbackRegistration registration, ILogger<FeedbackRecord> log, CancellationToken token)
     {
         var tokenHash = FeedbackRules.TokenHash(http.Request.Headers["X-Feedback-Token"].ToString());
         var grant = registration.Read(http);
@@ -133,7 +133,6 @@ public static class FeedbackModule
         {
             var (input, files) = await SubmissionReader.ReadAsync(http, storage, async input =>
             {
-                if (!limiter.Acquire(input.SoftwareId, http.Connection.RemoteIpAddress?.ToString() ?? "unknown")) { http.Response.Headers.RetryAfter = "60"; throw new FeedbackException(429, "该软件的反馈提交过于频繁，请稍后重试。"); }
                 var software = await FeedbackRegistration.Resolve(db, input.SoftwareId, grant, token);
                 var existing = await db.Feedback.AsNoTracking().SingleOrDefaultAsync(x => x.SoftwareId == input.SoftwareId && x.SubmissionId == input.SubmissionId, token);
                 if (existing is not null && !FeedbackRules.TokenMatches(existing.TokenHash, tokenHash)) throw new FeedbackException(404, "反馈不存在。");

@@ -89,21 +89,17 @@ public sealed class AccountAndSoftwareTests
     }
 
     [Fact]
-    public async Task AccountAndPublisherMutationsRequireCsrfAndAuthentication()
+    public async Task InternalAccountAndPublisherWritesNeedNoCsrfButKeepAccountOwnership()
     {
         using var app = new TestApp();
         using var anonymous = app.CreateClient();
-        using (var register = await anonymous.PostAsJsonAsync("/api/v1/account/register", new { username = "no_csrf", password = Api.Password }))
-            await Api.Expect(register, HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized);
-        using (var list = await anonymous.GetAsync("/api/v1/software"))
-            await Api.Expect(list, HttpStatusCode.Unauthorized);
-        using var owner = await Api.Register(app, "publisher_csrf");
-        using (var create = await owner.PostAsJsonAsync("/api/v1/software", new { name = "非法写入", description = "", acceptsFeedback = true }))
-            await Api.Expect(create, HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized);
-        using (var logout = await owner.PostAsync("/api/v1/account/logout", null))
-            await Api.Expect(logout, HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized);
-        using var me = await owner.GetAsync("/api/v1/account/me");
-        await Api.Expect(me, HttpStatusCode.OK);
+        using (var list = await anonymous.GetAsync("/api/v1/software")) await Api.Expect(list, HttpStatusCode.Unauthorized);
+        using (var register = await anonymous.PostAsJsonAsync("/api/v1/account/register", new { username = "no_csrf", password = "1" })) await Api.Expect(register, HttpStatusCode.Created);
+        using (var create = await anonymous.PostAsJsonAsync("/api/v1/software", new { name = "内部软件", description = "", acceptsFeedback = true })) await Api.Expect(create, HttpStatusCode.Created);
+        using (var logout = await anonymous.PostAsync("/api/v1/account/logout", null)) await Api.Expect(logout, HttpStatusCode.NoContent);
+        using (var me = await anonymous.GetAsync("/api/v1/account/me")) await Api.Expect(me, HttpStatusCode.Unauthorized);
+        using var login = await anonymous.PostAsJsonAsync("/api/v1/account/login", new { username = "no_csrf", password = "1" });
+        await Api.Expect(login, HttpStatusCode.OK);
     }
 
     [Fact]

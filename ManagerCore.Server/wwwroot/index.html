@@ -61,13 +61,13 @@
   <dialog id="rejectDialog" class="modal"><form id="rejectForm" class="modal-inner"><div class="modal-heading"><div><span class="eyebrow">处理反馈</span><h2>说明拒绝原因</h2></div><button type="button" class="icon-button dialog-close" data-close="rejectDialog" aria-label="关闭">×</button></div><p class="muted">简要说明无法接受或暂不计划处理这条反馈的原因。</p><label class="field">拒绝原因<textarea id="rejectReason" rows="5" required maxlength="1000" placeholder="请填写明确的原因，最多 1000 字"></textarea></label><p id="rejectError" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="button" class="button secondary" data-close="rejectDialog">取消</button><button id="rejectSave" type="submit" class="button danger">拒绝反馈</button></div></form></dialog>
   <dialog id="agentPublishDialog" class="modal wide" aria-labelledby="agentPublishTitle">
     <div class="modal-inner">
-      <div class="modal-heading"><div><span class="eyebrow">AI 上传</span><h2 id="agentPublishTitle">复制 Agent 提示词</h2></div><button type="button" class="icon-button dialog-close" data-close="agentPublishDialog" aria-label="关闭">×</button></div>
-      <p class="muted">将提示词交给你信任的编程 Agent。它会先下载并阅读本站发布 Skill，再按指引确认软件、版本和安装包。</p>
-      <div class="agent-token-note">提示词含有效期为 30 分钟的授权令牌，可登记和发布当前账号的软件，仅交给你信任的 Agent，请勿公开或转发。无需复制本站 Cookie 或账号密码。</div>
+      <div class="modal-heading"><div><span class="eyebrow">安装一次，后续复用</span><h2 id="agentPublishTitle">安装发布 Skill / 复制安装提示词</h2></div><button type="button" class="icon-button dialog-close" data-close="agentPublishDialog" aria-label="关闭">×</button></div>
+      <p class="muted">将安装提示词粘贴给 Agent。它会把发布 Skill 安装到本地用户级目录，并保存当前账号的本站连接。</p>
+      <div class="agent-token-note">安装完成后，直接对 Agent 说“上传这个项目”或“发布这个访问地址”，无需再次回网页复制。连接长期有效，发布的软件归属于你当前登录的账号。</div>
       <p id="agentPromptStatus" class="agent-prompt-status" role="status" aria-live="polite"></p>
-      <label id="agentPromptField" class="field agent-prompt-field" hidden>完整提示词<textarea id="agentPromptText" rows="15" readonly spellcheck="false" autocomplete="off" aria-label="完整 Agent 提示词，可选中后手动复制"></textarea></label>
-      <p id="agentPromptExpiry" class="integration-note" hidden></p>
-      <div class="modal-actions"><button id="agentPromptRetry" type="button" class="button secondary">重新生成</button><button id="agentPromptCopy" type="button" class="button primary" disabled>复制提示词</button></div>
+      <label id="agentPromptField" class="field agent-prompt-field" hidden>完整安装提示词<textarea id="agentPromptText" rows="15" readonly spellcheck="false" autocomplete="off" aria-label="完整安装提示词，可选中后手动复制"></textarea></label>
+      <p id="agentPromptConnection" class="integration-note" hidden></p>
+      <div class="modal-actions"><button id="agentPromptRetry" type="button" class="button secondary">重新生成</button><button id="agentPromptCopy" type="button" class="button primary" disabled>复制安装提示词</button></div>
     </div>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

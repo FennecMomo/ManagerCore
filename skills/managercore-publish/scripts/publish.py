@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import hashlib
 import http.client
 import json
@@ -23,6 +22,7 @@ MAX_JSON = 4 * 1024 * 1024
 CHUNK = 256 * 1024
 BASE = "/api/v1/agent/publish/software"
 EXTENSIONS = {".exe", ".msi", ".msix", ".msixbundle", ".zip", ".7z"}
+DEFAULT_CONNECTION = Path(__file__).resolve().parents[1] / "connection.json"
 
 
 class PublishError(Exception):
@@ -37,14 +37,14 @@ class ApiError(PublishError):
     def __init__(self, status: int):
         self.status = status
         meanings = {
-            400: "invalid request", 401: "publishing session expired or invalid",
+            400: "invalid request", 401: "publisher connection is invalid",
             403: "publishing is not permitted", 404: "software or resource is inaccessible",
             409: "software/version conflict", 413: "package exceeds the server limit",
             415: "unsupported request type", 429: "request rate limit reached",
             507: "server storage is unavailable",
         }
-        message = "redirect rejected" if 300 <= status < 400 else meanings.get(status, "server request failed")
-        super().__init__(f"HTTP {status}: {message}. Response bodies and credentials are not logged.")
+        message = "unexpected redirect" if 300 <= status < 400 else meanings.get(status, "server request failed")
+        super().__init__(f"HTTP {status}: {message}.")
 
 
 def canonical_version(value: str) -> str:
@@ -66,70 +66,55 @@ def identifier(value: str) -> str:
     return str(result)
 
 
-def origin(url: str) -> tuple[str, str, int]:
+def http_url(url: str) -> str:
     try:
-        parsed = urlsplit(url)
+        parsed = urlsplit(url.strip())
         port = parsed.port
-        if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
-                or parsed.password is not None or any(c.isspace() or ord(c) < 32 for c in url)):
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or any(c.isspace() for c in parsed.hostname):
             raise ValueError()
         if port is not None and not 1 <= port <= 65535:
             raise ValueError()
-        return parsed.scheme, parsed.hostname.lower(), port or (443 if parsed.scheme == "https" else 80)
+        host = parsed.hostname.lower()
+        if ":" in host:
+            host = "[" + host + "]"
+        authority = host + (":" + str(port) if port and port != (443 if parsed.scheme == "https" else 80) else "")
+        if parsed.username is not None:
+            authority = parsed.netloc.rsplit("@", 1)[0] + "@" + authority
+        path = urlsplit(urljoin(f"{parsed.scheme}://{authority}/", parsed.path or "/")).path
+        path = quote(path, safe="/:%@!$&'()*+,;=-._~")
+        query = quote(parsed.query, safe="=&?/:%@!$'()*+,;=-._~")
+        fragment = quote(parsed.fragment, safe="=&?/:%@!$'()*+,;=-._~#")
+        def escapes(value):
+            return re.sub(r"%([0-9a-fA-F]{2})", lambda match: chr(int(match[1], 16)) if chr(int(match[1], 16)) in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~" else "%" + match[1].upper(), value)
+        # Uri.AbsoluteUri also removes dot segments revealed by decoding %2e.
+        path = urlsplit(urljoin(f"{parsed.scheme}://{authority}/", escapes(path))).path
+        return urlunsplit((parsed.scheme, authority, path, escapes(query), escapes(fragment)))
     except (ValueError, TypeError, AttributeError):
-        raise PublishError("Server/download URL must be a valid HTTP(S) URL without credentials.") from None
+        raise PublishError("URL must be an absolute HTTP(S) address.") from None
 
 
-class Session:
+class Connection:
     def __init__(self, path: Path):
         try:
-            if path.stat().st_size > 64 * 1024:
-                raise PublishError("Session file is too large.")
-            if os.name != "nt" and path.stat().st_mode & 0o077:
-                raise PublishError("Session file must be private (chmod 600).")
             value = json.loads(path.read_text(encoding="utf-8-sig"))
-            self.server = value["server"]
+            self.server = http_url(value["server"])
             self._token = value["token"]
-            expires = value["expiresUtc"]
-            self._expires = dt.datetime.fromisoformat(expires.replace("Z", "+00:00"))
-            if self._expires.tzinfo is None:
-                raise ValueError()
         except PublishError:
             raise
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            raise PublishError("Cannot load the session JSON; expected server, token and timezone-qualified expiresUtc.") from None
-        self._origin = origin(self.server)
-        parsed = urlsplit(self.server)
-        if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-            raise PublishError("Session server must be an origin, without a path, query or fragment.")
-        if not isinstance(self._token, str) or not self._token or len(self._token) > 8192:
-            raise PublishError("Session token is invalid.")
-        if not self._token.isascii() or any(c.isspace() or ord(c) < 33 or ord(c) == 127 for c in self._token):
-            raise PublishError("Session token is invalid.")
-        self.server = urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
-        self.ensure_valid()
-
-    def ensure_valid(self):
-        if dt.datetime.now(dt.timezone.utc) >= self._expires:
-            raise PublishError("Publishing session has expired. Obtain a new session from the ManagerCore webpage.")
+            raise PublishError("Save connection.json beside SKILL.md with server and token, or select it with --connection.") from None
+        if not isinstance(self._token, str) or not self._token or "\r" in self._token or "\n" in self._token:
+            raise PublishError("Connection token is invalid.")
 
     def url(self, path: str) -> str:
-        result = urljoin(self.server + "/", path)
-        if origin(result) != self._origin:
-            raise PublishError("Cross-origin URL rejected; the session server cannot be changed.")
-        parsed = urlsplit(result)
-        if parsed.query or parsed.fragment:
-            raise PublishError("Download/API URLs with query credentials or fragments are not accepted.")
-        return result
+        return http_url(urljoin(self.server, path))
 
     def connect(self, path: str, authenticated=True):
-        if authenticated:
-            self.ensure_valid()
         parsed = urlsplit(self.url(path))
         kind = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
-        # http.client does not follow redirects or use environment proxy settings.
         connection = kind(parsed.hostname, parsed.port, timeout=120)
-        return connection, parsed.path or "/"
+        target = (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
+        return connection, target
 
     def headers(self):
         return {"Authorization": "Bearer " + self._token, "Accept": "application/json"}
@@ -147,7 +132,7 @@ class Session:
             connection.request(method, target, body=body, headers=headers)
             return self.read_json(connection.getresponse())
         except (OSError, http.client.HTTPException):
-            raise TransportError("Connection failed or response was interrupted; credentials are not logged.") from None
+            raise TransportError("Connection failed or response was interrupted.") from None
         finally:
             connection.close()
 
@@ -244,16 +229,22 @@ def software_view(item):
 
 def release_view(session, item):
     release_id = identifier(item.get("id"))
-    size = item.get("size")
-    sha = item.get("sha256")
-    if type(size) is not int or not 0 < size <= MAX_PACKAGE or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
-        raise PublishError("Server release size/SHA-256 is invalid.")
-    path = f"/api/v1/distribution/releases/{release_id}/download"
-    download = item.get("downloadUrl")
-    if not isinstance(download, str) or urlsplit(session.url(download)).path != path:
-        raise PublishError("Server release download URL does not match its release ID.")
     result = {key: item[key] for key in ("fileName", "publishedUtc") if key in item}
-    result.update(id=release_id, version=canonical_version(item.get("version")), size=size, sha256=sha.lower(), downloadUrl=session.url(download))
+    kind = item.get("kind", "package")
+    result.update(id=release_id, version=canonical_version(item.get("version")), kind=kind)
+    if kind == "link":
+        result.update(url=http_url(item.get("url")), downloadUrl=session.url(item.get("downloadUrl") or item.get("url")))
+    elif kind == "package":
+        size = item.get("size")
+        sha = item.get("sha256")
+        if type(size) is not int or not 0 < size <= MAX_PACKAGE or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
+            raise PublishError("Server release size/SHA-256 is invalid.")
+        download = item.get("downloadUrl")
+        if not isinstance(download, str):
+            raise PublishError("Server release download URL is missing.")
+        result.update(size=size, sha256=sha.lower(), url=session.url(item["url"]) if item.get("url") else None, downloadUrl=session.url(download))
+    else:
+        raise PublishError("Server release kind must be package or link.")
     return result
 
 
@@ -261,24 +252,28 @@ def history(session, software):
     return [release_view(session, item) for item in items(session.json_request("GET", f"{BASE}/{software}/releases"))]
 
 
-def match_version(releases, version, size, sha):
+def match_version(releases, version, expected):
     matches = [item for item in releases if item["version"] == version]
     if len(matches) > 1:
         raise PublishError("Server returned duplicate versions; no upload was attempted.")
     if not matches:
         return None
     found = matches[0]
-    if found["size"] != size or found["sha256"] != sha:
+    if found["kind"] != expected["kind"]:
+        raise PublishError("This version already has a different release type (package/link). Existing versions cannot be overwritten.")
+    if found["kind"] == "link" and found["url"] != expected["url"]:
+        raise PublishError("This version already points to a different URL. Existing versions cannot be overwritten.")
+    if found["kind"] == "package" and (found["size"] != expected["size"] or found["sha256"] != expected["sha256"]):
         raise PublishError("This software version already contains different bytes. Existing versions cannot be overwritten; do not invent another version.")
     return found
 
 
-def recover_release(session, software, version, size, sha):
+def recover_release(session, software, version, expected):
     for attempt in range(3):
         if attempt:
             time.sleep(attempt)
         try:
-            found = match_version(history(session, software), version, size, sha)
+            found = match_version(history(session, software), version, expected)
             if found:
                 return found
         except TransportError:
@@ -286,7 +281,29 @@ def recover_release(session, software, version, size, sha):
         except ApiError as error:
             if error.status < 500 and error.status != 429:
                 raise
-    raise PublishError("Publication could not be confirmed from history. No POST was repeated. Keep the original version/package and check history with a valid session before retrying.")
+    raise PublishError("Publication could not be confirmed from history. No POST was repeated. Keep the original version/content and check history before retrying.")
+
+
+def publish_link(session, args, software, version):
+    expected = {"kind": "link", "url": http_url(args.url)}
+    release = match_version(history(session, software), version, expected)
+    outcome = "already_published"
+    if release is None:
+        outcome = "published"
+        expected_id = None
+        try:
+            receipt = release_view(session, session.json_request("POST", f"{BASE}/{software}/links", {"version": version, "url": expected["url"]}))
+            if match_version([receipt], version, expected) is None:
+                raise PublishError("Link receipt does not match the requested version/URL; inspect history before retrying.")
+            expected_id = receipt["id"]
+        except (TransportError, ApiError) as error:
+            if isinstance(error, ApiError) and error.status != 409 and error.status < 500:
+                raise
+            outcome = "recovered"
+        release = recover_release(session, software, version, expected)
+        if expected_id is not None and release["id"] != expected_id:
+            raise PublishError("Link history ID differs from its publication receipt.")
+    return {"outcome": outcome, "softwareId": software, "release": release}
 
 
 def run(session, args):
@@ -326,6 +343,8 @@ def run(session, args):
 
     software = identifier(args.software_id)
     version = canonical_version(args.version)
+    if args.command == "link":
+        return publish_link(session, args, software, version)
     path = Path(args.package).expanduser().resolve(strict=True)
     if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
         raise PublishError("Package must be an existing EXE/MSI/MSIX/MSIXBundle/ZIP/7Z file.")
@@ -341,7 +360,8 @@ def run(session, args):
         sha = digest.hexdigest()
         if stream.tell() != size or os.fstat(stream.fileno()).st_size != size:
             raise PublishError("Package changed while hashing; no upload was attempted.")
-        release = match_version(history(session, software), version, size, sha)
+        expected = {"kind": "package", "size": size, "sha256": sha}
+        release = match_version(history(session, software), version, expected)
         outcome = "already_published"
         if release is None:
             outcome = "published"
@@ -349,13 +369,13 @@ def run(session, args):
             try:
                 receipt = session.upload(software, version, stream, path.name, size, sha)
                 expected_id = identifier(receipt.get("id"))
-                if canonical_version(receipt.get("version")) != version or receipt.get("size") != size or str(receipt.get("sha256", "")).lower() != sha:
+                if receipt.get("kind", "package") != "package" or canonical_version(receipt.get("version")) != version or receipt.get("size") != size or str(receipt.get("sha256", "")).lower() != sha:
                     raise PublishError("Upload receipt does not match local bytes. Do not repeat the POST; inspect release history.")
             except (TransportError, ApiError) as error:
                 if isinstance(error, ApiError) and error.status != 409 and error.status < 500:
                     raise
                 outcome = "recovered"
-            release = recover_release(session, software, version, size, sha)
+            release = recover_release(session, software, version, expected)
             if expected_id is not None and release["id"] != expected_id:
                 raise PublishError("Release history ID differs from the upload receipt; publication was not accepted by this helper.")
     if args.verify_download:
@@ -364,8 +384,8 @@ def run(session, args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Publish an authorized local artifact to ManagerCore; no credentials are printed.")
-    parser.add_argument("--session", required=True, type=Path, help="Private JSON file containing server, token and expiresUtc")
+    parser = argparse.ArgumentParser(description="Publish packages or application links using your installed ManagerCore connection.")
+    parser.add_argument("--connection", "--session", dest="connection", default=DEFAULT_CONNECTION, type=Path, help="Connection JSON; defaults to connection.json beside SKILL.md")
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="List owned software, or releases for one software")
     listing.add_argument("--software-id")
@@ -378,16 +398,20 @@ def main():
     publish.add_argument("--version", required=True)
     publish.add_argument("--package", required=True)
     publish.add_argument("--verify-download", action="store_true")
+    link = commands.add_parser("link", help="Publish an HTTP(S) application address")
+    link.add_argument("--software-id", required=True)
+    link.add_argument("--version", required=True)
+    link.add_argument("--url", required=True)
     args = parser.parse_args()
     session = None
     try:
-        session = Session(args.session.expanduser().resolve(strict=True))
+        session = Connection(args.connection.expanduser().resolve())
         result = run(session, args)
         print(session.redact(json.dumps(result, ensure_ascii=False, indent=2)))
         return 0
     except (PublishError, OSError, ValueError, ssl.SSLError) as error:
         # Do not print arbitrary exception data, HTTP headers or response bodies.
-        message = str(error) if isinstance(error, PublishError) else "Local file or TLS operation failed; check the selected artifact and session file."
+        message = str(error) if isinstance(error, PublishError) else "Local file or TLS operation failed; check the selected artifact and connection file."
         print("Error: " + (session.redact(message) if session else message), file=sys.stderr)
         return 1
 

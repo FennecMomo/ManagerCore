@@ -39,7 +39,7 @@ Invoke-RestMethod http://127.0.0.1:5088/health/ready
 
 前台模式启动前先停止同一资料的服务，结束前台进程后再恢复服务，避免并发访问数据库。回环测试只绑定 `127.0.0.1`；局域网部署通常绑定 `0.0.0.0`。电脑须保持开机且不休眠，在 Private 网络下由第二台电脑访问 `http://服务机IP:5088`。Public 网络不会被本脚本开放。
 
-应用配置支持 `appsettings.json` 的 `ManagerCore` 节，以及环境变量 `ManagerCore__DataDirectory`、`ManagerCore__ListenAddress`、`ManagerCore__Port`、`ManagerCore__IpRequestsPerMinute`、`ManagerCore__SoftwareRequestsPerMinute`。默认限流为每来源 IP 60 次反馈接口请求/分钟、每软件和来源 IP 12 次提交/分钟。服务的目录、监听地址和端口由安装时传入的 CLI 覆盖；服务账户不会自动继承当前交互用户的环境变量。不要把密码放进 appsettings、服务命令行、包清单或日志。
+应用配置支持 `appsettings.json` 的 `ManagerCore` 节，以及环境变量 `ManagerCore__DataDirectory`、`ManagerCore__ListenAddress`、`ManagerCore__Port`。0.6.0内部版本已移除IP和软件限流，旧限流配置不再使用。服务的目录、监听地址和端口由安装时传入的 CLI 覆盖；服务账户不会自动继承当前交互用户的环境变量。不要把密码放进 appsettings、服务命令行、包清单或日志。
 
 本版没有公网反向代理安装脚本。需要公网时由部署者配置 HTTPS，同源转发网页和 `/api/v1/*`，保持请求大小上限与 Cookie 安全设置，不要跳过证书校验；不能把局域网验收当成公网部署完成。
 

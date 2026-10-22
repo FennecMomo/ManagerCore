@@ -8,27 +8,23 @@ namespace ManagerCore.Tests;
 public sealed class PlatformGuardTests
 {
     [Fact]
-    public async Task DefaultSoftwareRateLimitIsTwelvePerMinuteAndOtherSoftwareStillWorks()
+    public async Task InternalFeedbackContinuesBeyondPreviousSoftwareRateLimit()
     {
-        using var app = new TestApp(useDefaultRateLimits: true);
+        using var app = new TestApp();
         using var owner = await Api.Register(app, "software_limit");
         var one = await Api.CreateSoftware(owner, "限流软件一");
         var two = await Api.CreateSoftware(owner, "限流软件二");
         using var anonymous = app.CreateClient();
         for (var index = 0; index < 12; index++)
             await Api.SubmitReceipt(anonymous, Api.Draft(one.GetProperty("id").GetString()!), Api.Token());
-        using (var limited = await Api.Submit(anonymous, Api.Draft(one.GetProperty("id").GetString()!), Api.Token()))
-        {
-            await Api.Expect(limited, HttpStatusCode.TooManyRequests);
-            Assert.NotNull(limited.Headers.RetryAfter);
-        }
+        await Api.SubmitReceipt(anonymous, Api.Draft(one.GetProperty("id").GetString()!), Api.Token());
         await Api.SubmitReceipt(anonymous, Api.Draft(two.GetProperty("id").GetString()!), Api.Token());
     }
 
     [Fact]
-    public async Task DefaultIpRateLimitAppliesAcrossSixtySoftwareSubmissions()
+    public async Task InternalFeedbackContinuesBeyondPreviousIpRateLimit()
     {
-        using var app = new TestApp(useDefaultRateLimits: true);
+        using var app = new TestApp();
         using var owner = await Api.Register(app, "ip_limit");
         var softwareIds = new List<string>();
         for (var index = 0; index < 6; index++)
@@ -36,11 +32,9 @@ public sealed class PlatformGuardTests
         using var anonymous = app.CreateClient();
         for (var index = 0; index < 60; index++)
             await Api.SubmitReceipt(anonymous, Api.Draft(softwareIds[index % softwareIds.Count]), Api.Token());
-        using var limited = await Api.Submit(anonymous, Api.Draft(softwareIds[0]), Api.Token());
-        await Api.Expect(limited, HttpStatusCode.TooManyRequests);
-        Assert.NotNull(limited.Headers.RetryAfter);
+        await Api.SubmitReceipt(anonymous, Api.Draft(softwareIds[0]), Api.Token());
         using var list = await owner.GetAsync("/api/v1/manage/feedback?status=all");
-        Assert.Equal(60, (await Api.Json(list)).GetProperty("total").GetInt32());
+        Assert.Equal(61, (await Api.Json(list)).GetProperty("total").GetInt32());
     }
 
     [Fact]

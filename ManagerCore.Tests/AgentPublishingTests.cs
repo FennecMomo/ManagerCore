@@ -47,18 +47,16 @@ public sealed class AgentPublishingTests
     }
 
     [Fact]
-    public async Task PromptRequiresLoginAndCsrfWhilePublicSkillBundleContainsOnlyReusableAssets()
+    public async Task PromptRequiresLoginWithoutCsrfAndPublicSkillContainsOnlyReusableAssets()
     {
         using var app = new TestApp();
         using var anonymous = app.CreateClient();
         using (var forbidden = await Api.Mutate(anonymous, HttpMethod.Post, PromptPath)) await Api.Expect(forbidden, HttpStatusCode.Unauthorized);
         using var owner = await Api.Register(app, "agent_assets");
-        using (var noCsrf = await owner.PostAsync(PromptPath, null)) await Api.Expect(noCsrf, HttpStatusCode.BadRequest);
-        var before = DateTimeOffset.UtcNow;
+        using (var noCsrf = await owner.PostAsync(PromptPath, null)) await Api.Expect(noCsrf, HttpStatusCode.OK);
         var prompt = await Prompt(owner);
         var token = prompt.GetProperty("token").GetString()!;
-        var expires = prompt.GetProperty("expiresUtc").GetDateTimeOffset();
-        Assert.InRange(expires, before.AddMinutes(29), DateTimeOffset.UtcNow.AddMinutes(31));
+        Assert.Equal(JsonValueKind.Null, prompt.GetProperty("expiresUtc").ValueKind);
         Assert.Equal(ApiBase, prompt.GetProperty("apiBase").GetString());
         Assert.Equal(SkillPath, prompt.GetProperty("skillPath").GetString());
         using var skill = await anonymous.GetAsync(SkillPath);
@@ -149,6 +147,7 @@ public sealed class AgentPublishingTests
         }
         using (var otherHistory = await aliceAgent.GetAsync($"{ApiBase}/software/{bid}/releases")) await Api.Expect(otherHistory, HttpStatusCode.NotFound);
         using (var otherUpload = await Publish(aliceAgent, bid)) await Api.Expect(otherUpload, HttpStatusCode.NotFound);
+        using (var otherLink = await aliceAgent.PostAsJsonAsync($"{ApiBase}/software/{bid}/links", new { version = "1.0.0", url = "http://intranet:8080" })) await Api.Expect(otherLink, HttpStatusCode.NotFound);
         Assert.Empty(Directory.GetFiles(Path.Combine(app.DataDirectory, "packages")));
     }
 
@@ -250,50 +249,24 @@ public sealed class AgentPublishingTests
     }
 
     [Fact]
-    public async Task ExpiryAndPasswordChangeInvalidatePublishingGrants()
+    public async Task SavedConnectionRemainsUsableAfterTimePasswordChangeAndLogout()
     {
         var clock = new ControlledClock(DateTimeOffset.UtcNow);
         using var app = new TestApp(timeProvider: clock);
-        using var owner = await Api.Register(app, "agent_expiry");
+        using var owner = await Api.Register(app, "agent_persistent");
         using var agent = BearerClient(app, (await Prompt(owner)).GetProperty("token").GetString()!);
         using (var valid = await agent.GetAsync(ApiBase + "/software")) await Api.Expect(valid, HttpStatusCode.OK);
-        clock.Advance(TimeSpan.FromMinutes(30));
-        using (var expired = await agent.GetAsync(ApiBase + "/software")) await Api.Expect(expired, HttpStatusCode.Unauthorized);
-        using var current = BearerClient(app, (await Prompt(owner)).GetProperty("token").GetString()!);
-        using (var valid = await current.GetAsync(ApiBase + "/software")) await Api.Expect(valid, HttpStatusCode.OK);
         using (var change = await Api.Mutate(owner, HttpMethod.Post, "/api/v1/account/change-password", new { currentPassword = Api.Password, newPassword = "updated" })) await Api.Expect(change, HttpStatusCode.NoContent);
-        using (var revoked = await current.GetAsync(ApiBase + "/software")) await Api.Expect(revoked, HttpStatusCode.Unauthorized);
-        using var renewed = BearerClient(app, (await Prompt(owner)).GetProperty("token").GetString()!);
-        using var newSession = await renewed.GetAsync(ApiBase + "/software");
-        await Api.Expect(newSession, HttpStatusCode.OK);
+        using (var valid = await agent.GetAsync(ApiBase + "/software")) await Api.Expect(valid, HttpStatusCode.OK);
+        using (var logout = await Api.Mutate(owner, HttpMethod.Post, "/api/v1/account/logout")) await Api.Expect(logout, HttpStatusCode.NoContent);
+        clock.Advance(TimeSpan.FromDays(3650));
+        var software = await Create(agent, "com.test.agent.persistent", "长期连接软件");
+        using var published = await Publish(agent, software.GetProperty("id").GetString()!);
+        await Api.Expect(published, HttpStatusCode.Created);
     }
 
     [Fact]
-    public async Task AuthorizedUploadCanFinishAfterGrantExpiryButNextRequestIsRejected()
-    {
-        var clock = new ControlledClock(DateTimeOffset.UtcNow);
-        using var app = new TestApp(timeProvider: clock);
-        using var owner = await Api.Register(app, "agent_long_upload");
-        using var agent = BearerClient(app, (await Prompt(owner)).GetProperty("token").GetString()!);
-        var id = (await Create(agent, "com.test.long.upload")).GetProperty("id").GetString()!;
-        var authenticated = clock.NotifyNextRead();
-        var releaseBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var upload = Publish(agent, id, package: new DelayedPackageContent(releaseBody.Task));
-        try
-        {
-            await authenticated.WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.False(upload.IsCompleted);
-            clock.Advance(TimeSpan.FromMinutes(31));
-        }
-        finally { releaseBody.TrySetResult(); }
-        using (var response = await upload) await Api.Expect(response, HttpStatusCode.Created);
-        using var expired = await agent.GetAsync(ApiBase + "/software");
-        await Api.Expect(expired, HttpStatusCode.Unauthorized);
-        Assert.Single(Directory.GetFiles(Path.Combine(app.DataDirectory, "packages")));
-    }
-
-    [Fact]
-    public async Task UnexpiredGrantSurvivesServerRestartWithoutReissuingCredentials()
+    public async Task InstalledSkillConnectionSurvivesServerRestartWithoutReissuingCredentials()
     {
         using var first = new TestApp();
         using var owner = await Api.Register(first, "agent_restart");
@@ -306,6 +279,14 @@ public sealed class AgentPublishingTests
         using var list = await reconnected.GetAsync(ApiBase + "/software");
         await Api.Expect(list, HttpStatusCode.OK);
         Assert.Equal(id, Assert.Single((await Api.Json(list)).GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
+        using var published = await reconnected.PostAsJsonAsync($"{ApiBase}/software/{id}/links", new { version = "1.2.0", url = "http://intranet:8080" });
+        await Api.Expect(published, HttpStatusCode.Created);
+        var link = await Api.Json(published);
+        Assert.Equal("link", link.GetProperty("kind").GetString());
+        Assert.Equal("http://intranet:8080/", link.GetProperty("url").GetString());
+        using var anonymous = restarted.CreateClient();
+        using var market = await anonymous.GetAsync("/api/v1/distribution/market");
+        Assert.Equal("link", Assert.Single((await Api.Json(market)).GetProperty("items").EnumerateArray()).GetProperty("release").GetProperty("kind").GetString());
     }
 
     private static async Task<JsonElement> Prompt(HttpClient owner)
@@ -340,32 +321,9 @@ public sealed class AgentPublishingTests
 
     private sealed class ControlledClock(DateTimeOffset initial) : TimeProvider
     {
-        private long ticks = initial.UtcTicks;
-        private TaskCompletionSource? nextRead;
-        public override DateTimeOffset GetUtcNow()
-        {
-            var now = new DateTimeOffset(Interlocked.Read(ref ticks), TimeSpan.Zero);
-            Interlocked.Exchange(ref nextRead, null)?.TrySetResult();
-            return now;
-        }
-        public void Advance(TimeSpan duration) => Interlocked.Add(ref ticks, duration.Ticks);
-        public Task NotifyNextRead()
-        {
-            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            Interlocked.Exchange(ref nextRead, completion);
-            return completion.Task;
-        }
-    }
-
-    private sealed class DelayedPackageContent(Task release) : HttpContent
-    {
-        private static readonly byte[] Bytes = Encoding.UTF8.GetBytes("slow agent package");
-        protected override bool TryComputeLength(out long length) { length = Bytes.Length; return true; }
-        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
-        {
-            await release;
-            await stream.WriteAsync(Bytes);
-        }
+        private DateTimeOffset current = initial;
+        public override DateTimeOffset GetUtcNow() => current;
+        public void Advance(TimeSpan duration) => current = current.Add(duration);
     }
 
     private sealed class UnknownLengthJsonContent : HttpContent

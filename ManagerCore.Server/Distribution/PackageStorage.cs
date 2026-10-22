@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using ManagerCore.Server.Platform;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -8,7 +7,7 @@ using Microsoft.Net.Http.Headers;
 
 namespace ManagerCore.Server.Distribution;
 
-public sealed partial class PackageStorage(ServerOptions options, ILogger<PackageStorage> logger)
+public sealed class PackageStorage(ServerOptions options, ILogger<PackageStorage> logger)
 {
     public const long MaxPackageBytes = 1024L * 1024 * 1024;
     public const long MaxRequestBytes = MaxPackageBytes + 64 * 1024;
@@ -20,7 +19,7 @@ public sealed partial class PackageStorage(ServerOptions options, ILogger<Packag
     public async Task RecoverAsync(PlatformDbContext db)
     {
         Directory.CreateDirectory(directory);
-        var committed = (await db.Releases.Select(x => x.Id).ToArrayAsync()).Select(PathFor).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var committed = (await db.Releases.Where(x => x.ExternalUrl == null).Select(x => x.Id).ToArrayAsync()).Select(PathFor).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var path in Directory.EnumerateFiles(directory))
             if ((path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".package", StringComparison.OrdinalIgnoreCase)) && !committed.Contains(path)) Cleanup(path);
     }
@@ -46,8 +45,8 @@ public sealed partial class PackageStorage(ServerOptions options, ILogger<Packag
                 count += read;
             }
             var versionText = Encoding.UTF8.GetString(versionBuffer, 0, count).Trim();
-            if (count == 65 || !VersionPattern().IsMatch(versionText) || !Version.TryParse(versionText, out var version)) return Api.Error(400, "版本格式为三段或四段数字，例如 1.2.0 或 1.2.0.1。");
-            release.Version = version.Revision <= 0 ? $"{version.Major}.{version.Minor}.{version.Build}" : version.ToString(4);
+            if (count == 65 || !ReleaseRules.TryNormalizeVersion(versionText, out var version)) return Api.Error(400, "版本格式为三段或四段数字，例如 1.2.0 或 1.2.0.1。");
+            release.Version = version;
             if (await db.Releases.AnyAsync(x => x.SoftwareId == softwareId && x.Version == release.Version, token)) return Api.Error(409, "该版本已发布，请使用新版本号。");
             var package = await Next(reader, token);
             if (package is null || !Disposition(package, "package", true, out var fileName)) return Api.Error(400, "缺少 package 安装包。");
@@ -103,6 +102,4 @@ public sealed partial class PackageStorage(ServerOptions options, ILogger<Packag
         catch (InvalidDataException) { throw new BadHttpRequestException("安装包超出大小限制或上传格式无效。", 413); }
         catch (IOException) when (!token.IsCancellationRequested) { throw new BadHttpRequestException("上传未完整传输。", 400); }
     }
-    [GeneratedRegex("^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(\\.[0-9]{1,9})?$")]
-    private static partial Regex VersionPattern();
 }
