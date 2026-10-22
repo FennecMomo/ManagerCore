@@ -7,6 +7,9 @@ public sealed class SoftwareRecord
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
     public bool AcceptsFeedback { get; set; } = true;
+    public string? SoftwareKey { get; set; }
+    public bool RequiresRegistrationTicket { get; set; }
+    public bool IsListed { get; set; } = true;
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
 }

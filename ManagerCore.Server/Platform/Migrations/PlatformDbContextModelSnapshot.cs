@@ -128,6 +128,10 @@ namespace ManagerCore.Server.Platform.Migrations
                     b.Property<Guid>("SoftwareId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -172,6 +176,9 @@ namespace ManagerCore.Server.Platform.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("IsListed")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -180,12 +187,21 @@ namespace ManagerCore.Server.Platform.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("RequiresRegistrationTicket")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SoftwareKey")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("UpdatedUtc")
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 
                     b.HasIndex("OwnerId");
+
+                    b.HasIndex("OwnerId", "SoftwareKey")
+                        .IsUnique();
 
                     b.ToTable("Software");
                 });

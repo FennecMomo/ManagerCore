@@ -70,6 +70,7 @@ public sealed partial class PackageStorage(ServerOptions options, ILogger<Packag
             release.Sha256 = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
             File.Move(temporary, PathFor(release.Id));
             db.Releases.Add(release);
+            (await db.Software.SingleAsync(x => x.Id == softwareId, token)).IsListed = true;
             try { await db.SaveChangesAsync(token); }
             catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 19 }) { return Api.Error(409, "该版本已发布，请刷新列表。"); }
             committed = true;

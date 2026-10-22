@@ -14,7 +14,7 @@ public static class DistributionModule
         var group = app.MapGroup("/api/v1/distribution").RequireAuthorization();
         group.MapGet("/market", async (PlatformDbContext db) =>
         {
-            var software = await db.Software.AsNoTracking().OrderBy(x => x.Name).ToArrayAsync();
+            var software = await db.Software.AsNoTracking().Where(x => x.IsListed).OrderBy(x => x.Name).ToArrayAsync();
             var releases = (await db.Releases.AsNoTracking().ToArrayAsync()).GroupBy(x => x.SoftwareId)
                 .ToDictionary(x => x.Key, x => x.MaxBy(r => Version.Parse(r.Version))!);
             var publishers = await db.Users.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.UserName);

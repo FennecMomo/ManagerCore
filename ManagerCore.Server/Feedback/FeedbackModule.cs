@@ -1,4 +1,5 @@
 using ManagerCore.Server.Platform;
+using ManagerCore.Server.Software;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
@@ -63,8 +64,8 @@ public static class FeedbackModule
     }
 
     private static IQueryable<FeedbackRecord> Owned(PlatformDbContext db, HttpContext http) => db.Feedback.Where(x => x.Software.OwnerId == http.User.OwnerId());
-    private static object ListItem(FeedbackRecord x) => new { x.Id, x.SoftwareId, softwareName = x.Software.Name, x.Category, x.Title, x.ReporterName, x.AppVersion, x.Status, x.RejectionReason, x.CreatedUtc, x.UpdatedUtc, attachmentCount = x.Attachments.Count };
-    private static object Detail(FeedbackRecord x) => new { x.Id, x.SoftwareId, softwareName = x.Software.Name, x.Category, x.Title, x.Body, x.ReporterName, x.AppVersion, x.OsDescription, x.OsArchitecture, x.ProcessArchitecture, x.Status, x.RejectionReason, x.CreatedUtc, x.UpdatedUtc, attachmentCount = x.Attachments.Count, attachments = x.Attachments.OrderBy(a => a.FileName).Select(a => new { a.Id, a.FileName, a.Size, a.Sha256, a.IsImage, url = $"/api/v1/manage/feedback/{x.Id}/attachments/{a.Id}" }) };
+    private static object ListItem(FeedbackRecord x) => new { x.Id, x.SoftwareId, softwareName = x.Software.Name, x.Category, x.Source, x.Title, bodyPreview = x.Body.Length > 240 ? x.Body.Substring(0, 240) : x.Body, x.ReporterName, x.AppVersion, x.Status, x.RejectionReason, x.CreatedUtc, x.UpdatedUtc, attachmentCount = x.Attachments.Count };
+    private static object Detail(FeedbackRecord x) => new { x.Id, x.SoftwareId, softwareName = x.Software.Name, x.Category, x.Source, x.Title, x.Body, x.ReporterName, x.AppVersion, x.OsDescription, x.OsArchitecture, x.ProcessArchitecture, x.Status, x.RejectionReason, x.CreatedUtc, x.UpdatedUtc, attachmentCount = x.Attachments.Count, attachments = x.Attachments.OrderBy(a => a.FileName).Select(a => new { a.Id, a.FileName, a.Size, a.Sha256, a.IsImage, url = $"/api/v1/manage/feedback/{x.Id}/attachments/{a.Id}" }) };
 
     private static async Task<IResult> List(HttpContext http, PlatformDbContext db)
     {
@@ -84,6 +85,12 @@ public static class FeedbackModule
         {
             if (!Enum.TryParse<FeedbackStatus>(statusText, false, out var status) || !Enum.IsDefined(status)) return Api.Error(400, "状态无效。");
             filtered = filtered.Where(x => x.Status == status);
+        }
+        var source = query["source"].ToString();
+        if (source.Length > 0 && source != "all")
+        {
+            if (source is not ("api" or "auto")) return Api.Error(400, "来源无效。");
+            filtered = filtered.Where(x => x.Source == source);
         }
         var categoryText = query["category"].ToString();
         if (!string.IsNullOrEmpty(categoryText))
@@ -117,29 +124,36 @@ public static class FeedbackModule
         finally { writer.Gate.Release(); }
     }
 
-    private static async Task<IResult> Submit(HttpContext http, PlatformDbContext db, AttachmentStorage storage, FeedbackWriteGate writer, SoftwareSubmissionLimiter limiter, ILogger<FeedbackRecord> log, CancellationToken token)
+    private static async Task<IResult> Submit(HttpContext http, PlatformDbContext db, AttachmentStorage storage, FeedbackWriteGate writer, SoftwareSubmissionLimiter limiter, FeedbackRegistration registration, ILogger<FeedbackRecord> log, CancellationToken token)
     {
         var tokenHash = FeedbackRules.TokenHash(http.Request.Headers["X-Feedback-Token"].ToString());
+        var grant = registration.Read(http);
         var staged = new List<StagedAttachment>(); var moved = new List<string>(); var committed = false;
         try
         {
             var (input, files) = await SubmissionReader.ReadAsync(http, storage, async input =>
             {
                 if (!limiter.Acquire(input.SoftwareId, http.Connection.RemoteIpAddress?.ToString() ?? "unknown")) { http.Response.Headers.RetryAfter = "60"; throw new FeedbackException(429, "该软件的反馈提交过于频繁，请稍后重试。"); }
-                var software = await db.Software.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.SoftwareId, token);
-                if (software is null) throw new FeedbackException(404, "软件不存在。");
+                var software = await FeedbackRegistration.Resolve(db, input.SoftwareId, grant, token);
                 var existing = await db.Feedback.AsNoTracking().SingleOrDefaultAsync(x => x.SoftwareId == input.SoftwareId && x.SubmissionId == input.SubmissionId, token);
                 if (existing is not null && !FeedbackRules.TokenMatches(existing.TokenHash, tokenHash)) throw new FeedbackException(404, "反馈不存在。");
-                if (!software.AcceptsFeedback && existing is null) throw new FeedbackException(403, "该软件暂不接收新反馈。");
+                if (software is { AcceptsFeedback: false } && existing is null) throw new FeedbackException(403, "该软件暂不接收新反馈。");
             }, staged, token);
             var fingerprint = FeedbackRules.Fingerprint(input, files);
             await writer.Gate.WaitAsync(token);
             try
             {
+                var software = await FeedbackRegistration.Resolve(db, input.SoftwareId, grant, token);
                 var existing = await db.Feedback.AsNoTracking().SingleOrDefaultAsync(x => x.SoftwareId == input.SoftwareId && x.SubmissionId == input.SubmissionId, token);
                 if (existing is not null) return Retry(existing, tokenHash, fingerprint);
-                if (!await db.Software.AnyAsync(x => x.Id == input.SoftwareId && x.AcceptsFeedback, token)) throw new FeedbackException(403, "该软件暂不接收新反馈。");
-                var issue = new FeedbackRecord { SoftwareId = input.SoftwareId, SubmissionId = input.SubmissionId, TokenHash = tokenHash, Fingerprint = fingerprint, Category = input.Category, Title = input.Title, Body = input.Body, ReporterName = input.ReporterName, AppVersion = input.AppVersion, OsDescription = input.OsDescription, OsArchitecture = input.OsArchitecture, ProcessArchitecture = input.ProcessArchitecture };
+                if (software is { AcceptsFeedback: false }) throw new FeedbackException(403, "该软件暂不接收新反馈。");
+                if (software is null)
+                    db.Software.Add(new SoftwareRecord { Id = input.SoftwareId, OwnerId = grant!.OwnerId, SoftwareKey = grant.SoftwareKey, Name = grant.Name, IsListed = false, RequiresRegistrationTicket = true });
+                else if (grant is not null && software.SoftwareKey is null)
+                {
+                    db.Attach(software); software.SoftwareKey = grant.SoftwareKey;
+                }
+                var issue = new FeedbackRecord { Source = grant is null ? "api" : "auto", SoftwareId = input.SoftwareId, SubmissionId = input.SubmissionId, TokenHash = tokenHash, Fingerprint = fingerprint, Category = input.Category, Title = input.Title, Body = input.Body, ReporterName = input.ReporterName, AppVersion = input.AppVersion, OsDescription = input.OsDescription, OsArchitecture = input.OsArchitecture, ProcessArchitecture = input.ProcessArchitecture };
                 foreach (var file in files)
                 {
                     var destination = storage.ReadyPath(file.Id); File.Move(file.Path, destination); moved.Add(destination);

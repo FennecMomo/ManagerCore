@@ -21,6 +21,7 @@ public sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> option
         builder.Entity<SoftwareRelease>().Property(x => x.PublishedUtc).HasConversion(value => value, value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
         builder.Entity<SoftwareRecord>().HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<SoftwareRecord>().HasIndex(x => x.OwnerId);
+        builder.Entity<SoftwareRecord>().HasIndex(x => new { x.OwnerId, x.SoftwareKey }).IsUnique();
         builder.Entity<FeedbackRecord>().HasOne(x => x.Software).WithMany().HasForeignKey(x => x.SoftwareId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<FeedbackRecord>().HasIndex(x => new { x.SoftwareId, x.SubmissionId }).IsUnique();
         builder.Entity<FeedbackRecord>().HasIndex(x => new { x.SoftwareId, x.Status, x.UpdatedUtc });

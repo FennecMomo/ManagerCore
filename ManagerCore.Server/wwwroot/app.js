@@ -1,8 +1,9 @@
 const $ = id => document.getElementById(id);
 const categories = { Problem: '问题', Suggestion: '建议', Experience: '体验', Other: '其他' };
+const feedbackSources = { api: '软件 ID 接入', auto: '自动建档接入' };
 const statuses = { PendingReview: '待接受', Accepted: '已接受', Rejected: '已拒绝', Completed: '已完成', UserClosed: '用户已关闭' };
 const views = { market: '应用市场', overview: '概览', software: '我的软件', feedback: '用户反馈', distribution: '软件分发', account: '账号设置' };
-const state = { user: null, software: [], csrf: null, csrfPromise: null, view: 'market', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, filters: { softwareId: '', category: '', status: 'processing', query: '', page: 1, pageSize: 20 } };
+const state = { user: null, software: [], csrf: null, csrfPromise: null, view: 'market', register: false, editId: null, detail: null, rejectingId: null, renderTicket: 0, feedbackTicket: 0, detailTicket: 0, filters: { softwareId: '', category: '', status: 'all', source: '', query: '', page: 1, pageSize: 20 } };
 let toastTimer, searchTimer;
 
 function el(tag, className, text) {
@@ -57,7 +58,7 @@ function select(options, current, className = 'filter-control') {
   node.value = current;
   return node;
 }
-function softwareOptions(all = true) { return [...(all ? [['', '全部软件']] : []), ...state.software.map(item => [item.id, item.name])]; }
+function softwareOptions(all = true) { return [...(all ? [['', '全部软件']] : []), ...state.software.map(item => [item.id, `${item.name} · ${item.softwareKey || item.id.slice(0, 8)}`])]; }
 function closeDialogs() { document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close()); }
 function showAuth() {
   state.user = null; state.software = []; state.detail = null; state.csrf = null;
@@ -112,7 +113,7 @@ function showWorkspace() {
 function closeSidebar() { $('sidebar').classList.remove('open'); $('sidebarBackdrop').hidden = true; $('mobileMenu').setAttribute('aria-expanded', 'false'); }
 function navigate(view) { if (location.hash === `#${view}`) renderRoute(); else location.hash = view; }
 function jumpFeedback(softwareId = '', id = null) {
-  state.filters = { ...state.filters, softwareId, category: '', status: 'processing', query: '', page: 1 };
+  state.filters = { ...state.filters, softwareId, category: '', status: 'all', source: '', query: '', page: 1 };
   state.pendingDetailId = id;
   if (id) state.filters.status = 'all';
   navigate('feedback');
@@ -125,6 +126,7 @@ async function renderRoute() {
   $('breadcrumbTitle').textContent = views[state.view]; document.title = `ManagerCore · ${views[state.view]}`;
   document.querySelectorAll('[data-view]').forEach(link => { const active = link.dataset.view === state.view; link.classList.toggle('active', active); if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
   const current = state.view;
+  $('content').classList.toggle('feedback-wide', current === 'feedback');
   $('content').replaceChildren(loading());
   try {
     if (current === 'market') await renderMarket(ticket);
@@ -163,7 +165,7 @@ function renderSoftware(ticket) {
   if (ticket !== state.renderTicket) return;
   const wrap = el('div'); wrap.append(pageHeading('我的软件', '每款软件独立管理，统一收集反馈与准备分发。', [button('＋ 登记软件', 'button primary', () => openSoftware())]));
   if (!state.software.length) { const card = el('section', 'card'); card.append(empty('▦', '为你的第一款软件创建空间', '登记软件后，你会获得唯一的软件 ID，用它将反馈准确送达这里。', button('＋ 登记软件', 'button primary', () => openSoftware()))); wrap.append(card); }
-  else { const grid = el('section', 'software-grid'); for (const item of state.software) { const card = el('article', 'card software-card'), top = el('div', 'software-card-top'); top.append(el('div', 'software-symbol', avatar(item.name)), badge(item.acceptsFeedback ? '接收反馈中' : '反馈已暂停', item.acceptsFeedback ? 'enabled' : 'disabled')); const meta = el('div', 'software-meta'); meta.append(el('span', '', `登记于 ${date(item.createdUtc, true)}`), el('span', '', '独立软件空间')); const actions = el('div', 'software-card-actions'); actions.append(button('接入与详情', 'button secondary compact', () => openSoftwareDetails(item.id)), button('查看反馈', 'button secondary compact', () => jumpFeedback(item.id))); const edit = button('编辑', 'text-button', () => openSoftware(item)); edit.style.fontSize = '10px'; const description = el('p', 'software-description', item.description || '尚未添加软件简介。'); card.append(top, el('h2', '', item.name), description, meta, actions); meta.lastChild.replaceWith(edit); grid.append(card); } wrap.append(grid); }
+  else { const grid = el('section', 'software-grid'); for (const item of state.software) { const card = el('article', 'card software-card'), top = el('div', 'software-card-top'); top.append(el('div', 'software-symbol', avatar(item.name)), badge(item.acceptsFeedback ? '接收反馈中' : '反馈已暂停', item.acceptsFeedback ? 'enabled' : 'disabled')); const meta = el('div', 'software-meta'); meta.append(el('span', '', `登记于 ${date(item.createdUtc, true)}`), el('span', '', '独立软件空间')); const actions = el('div', 'software-card-actions'); actions.append(button('接入与详情', 'button secondary compact', () => openSoftwareDetails(item.id)), button('查看反馈', 'button secondary compact', () => jumpFeedback(item.id))); const edit = button('编辑', 'text-button', () => openSoftware(item)); edit.style.fontSize = '10px'; const description = el('p', 'software-description', item.description || '尚未添加软件简介。'); card.append(top, el('h2', '', item.name), description, meta, actions); meta.lastChild.replaceWith(edit); card.append(el('p', 'market-file', item.isListed ? '市场可见' : '未上架 · 可接收反馈')); grid.append(card); } wrap.append(grid); }
   $('content').replaceChildren(wrap);
 }
 function openSoftware(item = null) {
@@ -184,26 +186,57 @@ async function openSoftwareDetails(id) {
     const heading = el('div', 'modal-heading'), copy = el('div'); copy.append(el('span', 'eyebrow', '软件详情与 API 接入'), el('h2', '', item.name)); heading.append(copy, button('×', 'icon-button', () => dialog.close())); heading.lastChild.setAttribute('aria-label', '关闭');
     const summary = el('div', 'integration-summary'); summary.append(el('div', 'software-symbol', avatar(item.name))); const summaryCopy = el('div'); summaryCopy.append(badge(item.acceptsFeedback ? '接收反馈中' : '反馈已暂停', item.acceptsFeedback ? 'enabled' : 'disabled'), el('p', '', item.description || '尚未添加软件简介。')); summary.append(summaryCopy);
     const info = el('div', 'integration-facts'); info.append(facts([['软件 ID', item.id], ['服务地址', location.origin], ['提交接口', 'POST /api/v1/feedback']]));
-    const powershell = `# Windows PowerShell 5.1 / PowerShell 7\n# 首次提交生成 token 并保存；重试复用相同 token 和 submissionId。\n$tokenBytes = New-Object byte[] 32\n$tokenRandom = [Security.Cryptography.RandomNumberGenerator]::Create()\ntry { $tokenRandom.GetBytes($tokenBytes) } finally { $tokenRandom.Dispose() }\n$token = [Convert]::ToBase64String($tokenBytes).TrimEnd('=').Replace('+','-').Replace('/','_')\n$submissionId = [Guid]::NewGuid().ToString()\n$body = @{\n  softwareId = '${item.id}'\n  submissionId = $submissionId\n  category = 'Problem'\n  title = '反馈标题'\n  body = '请详细描述问题、复现步骤或改进建议。'\n  reporterName = '软件用户'\n  appVersion = '1.0.0'\n} | ConvertTo-Json\n$requestArgs = @{\n  Method = 'Post'\n  Uri = '${location.origin}/api/v1/feedback'\n  Headers = @{ 'X-Feedback-Token' = $token }\n  ContentType = 'application/json; charset=utf-8'\n  Body = [Text.Encoding]::UTF8.GetBytes($body)\n}\nInvoke-RestMethod @requestArgs`;
-    const csharp = `// 首次提交前生成，并在客户端安全保存。重试复用 token 和 submissionId。\nvar token = Convert.ToBase64String(\n    System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))\n    .TrimEnd('=').Replace('+', '-').Replace('/', '_');\nvar submissionId = Guid.NewGuid().ToString();\n\nusing var http = new HttpClient();\nusing var request = new HttpRequestMessage(HttpMethod.Post,\n    "${location.origin}/api/v1/feedback");\nrequest.Headers.Add("X-Feedback-Token", token);\nrequest.Content = System.Net.Http.Json.JsonContent.Create(new {\n    softwareId = "${item.id}", submissionId,\n    category = "Problem", title = "反馈标题",\n    body = "请详细描述问题或建议。",\n    reporterName = "软件用户", appVersion = "1.0.0"\n});\nusing var response = await http.SendAsync(request);\nresponse.EnsureSuccessStatusCode();\nvar receiptJson = await response.Content.ReadAsStringAsync();`;
-    const curlCommand = `# Bash：先生成并保存 token（32 字节随机 Base64URL）与 submissionId（UUID）\n# 重试同一反馈时复用这两个变量。\ncurl --request POST '${location.origin}/api/v1/feedback' \\\n  --header "X-Feedback-Token: $token" \\\n  --header 'Content-Type: application/json' \\\n  --data-binary @- <<JSON\n{\n  "softwareId": "${item.id}",\n  "submissionId": "$submissionId",\n  "category": "Problem",\n  "title": "反馈标题",\n  "body": "请详细描述问题或建议。",\n  "reporterName": "软件用户",\n  "appVersion": "1.0.0"\n}\nJSON`;
+    let powershell = `# Windows PowerShell 5.1 / PowerShell 7\n# 首次提交生成 token 并保存；重试复用相同 token 和 submissionId。\n$tokenBytes = New-Object byte[] 32\n$tokenRandom = [Security.Cryptography.RandomNumberGenerator]::Create()\ntry { $tokenRandom.GetBytes($tokenBytes) } finally { $tokenRandom.Dispose() }\n$token = [Convert]::ToBase64String($tokenBytes).TrimEnd('=').Replace('+','-').Replace('/','_')\n$submissionId = [Guid]::NewGuid().ToString()\n$body = @{\n  softwareId = '${item.id}'\n  submissionId = $submissionId\n  category = 'Problem'\n  title = '反馈标题'\n  body = '请详细描述问题、复现步骤或改进建议。'\n  reporterName = '软件用户'\n  appVersion = '1.0.0'\n} | ConvertTo-Json\n$requestArgs = @{\n  Method = 'Post'\n  Uri = '${location.origin}/api/v1/feedback'\n  Headers = @{ 'X-Feedback-Token' = $token }\n  ContentType = 'application/json; charset=utf-8'\n  Body = [Text.Encoding]::UTF8.GetBytes($body)\n}\nInvoke-RestMethod @requestArgs`;
+    let csharp = `// 首次提交前生成，并在客户端安全保存。重试复用 token 和 submissionId。\nvar token = Convert.ToBase64String(\n    System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))\n    .TrimEnd('=').Replace('+', '-').Replace('/', '_');\nvar submissionId = Guid.NewGuid().ToString();\n\nusing var http = new HttpClient();\nusing var request = new HttpRequestMessage(HttpMethod.Post,\n    "${location.origin}/api/v1/feedback");\nrequest.Headers.Add("X-Feedback-Token", token);\nrequest.Content = System.Net.Http.Json.JsonContent.Create(new {\n    softwareId = "${item.id}", submissionId,\n    category = "Problem", title = "反馈标题",\n    body = "请详细描述问题或建议。",\n    reporterName = "软件用户", appVersion = "1.0.0"\n});\nusing var response = await http.SendAsync(request);\nresponse.EnsureSuccessStatusCode();\nvar receiptJson = await response.Content.ReadAsStringAsync();`;
+    let curlCommand = `# Bash：先生成并保存 token（32 字节随机 Base64URL）与 submissionId（UUID）\n# 重试同一反馈时复用这两个变量。\ncurl --request POST '${location.origin}/api/v1/feedback' \\\n  --header "X-Feedback-Token: $token" \\\n  --header 'Content-Type: application/json' \\\n  --data-binary @- <<JSON\n{\n  "softwareId": "${item.id}",\n  "submissionId": "$submissionId",\n  "category": "Problem",\n  "title": "反馈标题",\n  "body": "请详细描述问题或建议。",\n  "reporterName": "软件用户",\n  "appVersion": "1.0.0"\n}\nJSON`;
+    if (item.requiresRegistrationTicket) {
+      const registration = await api('/api/v1/software/feedback-registration', { method: 'POST', body: { softwareKey: item.softwareKey, name: item.name, softwareId: item.id } });
+      powershell = powershell.replace("'X-Feedback-Token' = $token", "'X-Feedback-Token' = $token; 'X-Software-Registration' = '" + registration.registrationToken + "'");
+      csharp = csharp.replace('request.Content =', 'request.Headers.Add("X-Software-Registration", "' + registration.registrationToken + '");\nrequest.Content =');
+      curlCommand = curlCommand.replace('--header \'Content-Type:', '--header "X-Software-Registration: ' + registration.registrationToken + '" --header \'Content-Type:');
+    }
     const actions = el('div', 'modal-actions'); actions.append(button('编辑软件', 'button secondary', () => { dialog.close(); openSoftware(item); }), button('查看反馈', 'button primary', () => { dialog.close(); jumpFeedback(item.id); }));
     target.replaceChildren(heading, summary, info, el('p', 'muted', '用软件 ID 指定反馈归属。客户端无需登录发布者账号即可提交反馈。'), codeSample('PowerShell 接入示例', powershell), codeSample('curl 接口示例', curlCommand), codeSample('C# 接入示例', csharp), el('p', 'integration-note', 'X-Feedback-Token 是提交者持有的随机令牌，用于查询与关闭自己的反馈；它不是发布者的管理密钥。收到回执后保存 id。查询 GET /api/v1/feedback/{id}、关闭 POST /api/v1/feedback/{id}/close 均携带同一令牌。支持 Problem、Suggestion、Experience、Other 四种分类。有附件时使用 multipart/form-data，metadata 字段放同样的 JSON 资料。'), actions);
   } catch (error) { if (dialog.open && state.user) target.replaceChildren(errorCard(error, () => { dialog.close(); openSoftwareDetails(id); }), button('关闭', 'button secondary', () => dialog.close())); }
 }
 
+function openFeedbackRegistration() {
+  const dialog = $('softwareDetailsDialog'), target = $('softwareDetails');
+  const form = el('form'), heading = el('div', 'modal-heading'); heading.append(el('h2', '', '快速接入反馈 API'), button('×', 'icon-button', () => dialog.close()));
+  const hint = el('p', 'muted', '填写一次稳定标识并保存接入资料。无需登记或发布软件，首条有效反馈自动归入你的未上架项目。相同标识后续始终复用同一软件，名称变化不会创建新项目。');
+  const keyLabel = el('label', 'field', '稳定软件标识'), key = el('input'); key.required = true; key.minLength = 3; key.maxLength = 100; key.pattern = '[A-Za-z0-9][A-Za-z0-9._-]{2,99}'; key.placeholder = '例如 com.company.myapp'; keyLabel.append(key);
+  const nameLabel = el('label', 'field', '软件名称'), name = el('input'); name.required = true; name.maxLength = 100; nameLabel.append(name);
+  const existingLabel = el('label', 'field', '关联已有软件（可选）'), existing = select([['', '自动建立新项目'], ...state.software.map(item => [item.id, item.name])], ''); existingLabel.append(existing);
+  existing.addEventListener('change', () => { const item = state.software.find(x => x.id === existing.value); if (item) { name.value = item.name; key.value = item.softwareKey || ''; } });
+  const submit = el('button', 'button primary', '生成接入资料'); submit.type = 'submit'; const error = el('p', 'form-error'); error.hidden = true; error.setAttribute('role', 'alert'); const result = el('div');
+  const actions = el('div', 'modal-actions'); actions.append(submit); form.append(heading, hint, keyLabel, nameLabel, existingLabel, error, actions, result);
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); error.hidden = true; result.replaceChildren();
+    try {
+      const registration = await busy(submit, () => api('/api/v1/software/feedback-registration', { method: 'POST', body: { softwareKey: key.value.trim(), name: name.value.trim(), softwareId: existing.value || null } }));
+      const config = { server: location.origin, ...registration };
+      const metadata = { softwareId: registration.softwareId, submissionId: '<客户端生成并保存的 GUID>', category: 'Problem', title: '反馈标题', body: '反馈正文' };
+      result.append(el('p', 'integration-note', '接入资料仅能向这一个软件提交反馈，不是发布者登录密码。另需为每条反馈生成独立的 X-Feedback-Token，并在重试时保持不变。'), codeSample('保存为 registration.json（C# 示例使用 --registration-file）', JSON.stringify(config, null, 2)), codeSample('请求结构（JSON / multipart metadata）', 'POST ' + location.origin + '/api/v1/feedback\nX-Software-Registration: ' + registration.registrationToken + '\nX-Feedback-Token: <客户端生成并保存的32字节Base64URL随机凭证>\nContent-Type: application/json\n\n' + JSON.stringify(metadata, null, 2)));
+    } catch (failure) { error.textContent = failure.message; error.hidden = false; }
+  });
+  target.replaceChildren(form); dialog.showModal(); key.focus();
+}
+
 function renderFeedback(ticket) {
   if (ticket !== state.renderTicket) return;
-  const wrap = el('div'); wrap.append(pageHeading('用户反馈', '把每一个声音，转化为下一次改进。', [button('↻ 刷新', 'button secondary', () => loadFeedback())]));
+  state.detailTicket++; state.detail = null;
+  const wrap = el('div'); wrap.append(pageHeading('用户反馈', '汇总全部软件与全部状态，无需发布版本或上架即可接收反馈。', [button('快速接入 API', 'button primary', () => openFeedbackRegistration()), button('↻ 刷新', 'button secondary', async () => { try { await loadSoftware(); if (state.view === 'feedback') renderFeedback(state.renderTicket); } catch (failure) { report(failure); } })]));
   const layout = el('div', 'feedback-layout'), list = el('section', 'card feedback-list-card'), toolbar = el('div', 'feedback-toolbar');
   const software = select(softwareOptions(), state.filters.softwareId); software.setAttribute('aria-label', '按软件筛选');
   const category = select([['', '全部分类'], ...Object.entries(categories)], state.filters.category); category.setAttribute('aria-label', '按分类筛选');
-  const status = select([['processing', '处理中'], ['all', '全部状态'], ...Object.entries(statuses)], state.filters.status); status.setAttribute('aria-label', '按状态筛选');
-  const searchWrap = el('div', 'search-wrap'), search = el('input', 'filter-control'); search.type = 'search'; search.placeholder = '搜索反馈标题或正文'; search.setAttribute('aria-label', '搜索反馈'); search.value = state.filters.query; search.maxLength = 200; searchWrap.append(el('span', '', '⌕'), search); toolbar.append(software, category, status, searchWrap);
-  const body = el('div'), detail = el('section', 'card feedback-detail'); detail.setAttribute('aria-label', '反馈详情'); detail.append(empty('▤', '选择一条反馈', '点击左侧反馈，查看完整内容与处理操作。', null, true));
+  const status = select([['all', '全部状态'], ['processing', '处理中'], ...Object.entries(statuses)], state.filters.status); status.setAttribute('aria-label', '按状态筛选');
+  const source = select([['', '全部来源'], ...Object.entries(feedbackSources)], state.filters.source); source.setAttribute('aria-label', '按接入来源筛选');
+  const pageSize = select([['20', '每页 20 条'], ['50', '每页 50 条'], ['100', '每页 100 条']], String(state.filters.pageSize)); pageSize.setAttribute('aria-label', '每页条数');
+  const searchWrap = el('div', 'search-wrap'), search = el('input', 'filter-control'); search.type = 'search'; search.placeholder = '搜索反馈标题或正文'; search.setAttribute('aria-label', '搜索反馈'); search.value = state.filters.query; search.maxLength = 200; searchWrap.append(el('span', '', '⌕'), search); toolbar.append(software, category, status, source, pageSize, button('清除筛选', 'button secondary compact', () => { state.filters = { softwareId: '', category: '', status: 'all', source: '', query: '', page: 1, pageSize: 20 }; renderFeedback(ticket); }), searchWrap);
+  const body = el('div'), detail = el('section', 'card feedback-detail'); detail.setAttribute('aria-label', '反馈详情'); detail.append(empty('▤', '选择一条反馈', '点击反馈列表，查看完整正文、环境、附件与处理操作。', null, true));
   list.append(toolbar, body); layout.append(list, detail); wrap.append(layout); $('content').replaceChildren(wrap);
   state.feedbackUI = { body, detail, ticket };
-  for (const [control, key] of [[software, 'softwareId'], [category, 'category'], [status, 'status']]) control.addEventListener('change', () => { clearTimeout(searchTimer); state.filters[key] = control.value; state.filters.query = search.value.trim(); state.filters.page = 1; loadFeedback(); });
+  for (const [control, key] of [[software, 'softwareId'], [category, 'category'], [status, 'status'], [source, 'source'], [pageSize, 'pageSize']]) control.addEventListener('change', () => { clearTimeout(searchTimer); state.filters[key] = control.value; state.filters.query = search.value.trim(); state.filters.page = 1; loadFeedback(); });
   search.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { state.filters.query = search.value.trim(); state.filters.page = 1; loadFeedback(); }, 320); });
   search.addEventListener('keydown', event => { if (event.key === 'Enter') { clearTimeout(searchTimer); state.filters.query = search.value.trim(); state.filters.page = 1; loadFeedback(); } });
   loadFeedback();
@@ -217,9 +250,9 @@ async function loadFeedback() {
     const result = await api(`/api/v1/manage/feedback?${params}`);
     if (ticket !== state.feedbackTicket || ui.ticket !== state.renderTicket) return;
     if (result.total && !result.items?.length && state.filters.page > 1) { state.filters.page = Math.max(1, Math.ceil(result.total / state.filters.pageSize)); return loadFeedback(); }
-    if (!result.items?.length) { ui.body.replaceChildren(empty('▤', '没有符合条件的反馈', state.software.length ? '尝试选择其他软件、分类或状态，或者清除搜索条件。' : '先登记软件并接入反馈 API，用户反馈会显示在这里。', null, true)); return; }
+    if (!result.items?.length) { ui.body.replaceChildren(empty('▤', '没有符合条件的反馈', state.software.length ? '尝试选择其他软件、分类或状态，或者清除搜索条件。' : '点击“快速接入 API”获取单软件接入资料，首条反馈将自动建立未上架项目。', null, true)); return; }
     const table = el('table', 'feedback-table'), head = el('thead'), header = el('tr'); for (const title of ['反馈内容', '状态', '更新']) header.append(el('th', '', title)); head.append(header); table.append(head); const tbody = el('tbody');
-    for (const issue of result.items) { const row = el('tr'); row.dataset.id = issue.id; row.tabIndex = 0; row.classList.toggle('selected', state.detail?.id === issue.id); row.setAttribute('aria-label', `${issue.title}，${statuses[issue.status] || issue.status}`); const title = el('td'), meta = el('div', 'feedback-meta'); meta.append(el('span', '', issue.softwareName), el('span', '', categories[issue.category] || issue.category)); title.append(el('strong', 'feedback-title', issue.title), meta); const status = el('td'); status.append(badge(issue.status)); const updated = el('td', 'feedback-time', date(issue.updatedUtc, true)); updated.title = date(issue.updatedUtc); row.append(title, status, updated); const choose = () => loadDetail(issue.id); row.addEventListener('click', choose); row.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); } }); tbody.append(row); }
+    for (const issue of result.items) { const row = el('tr'); row.dataset.id = issue.id; row.tabIndex = 0; row.classList.toggle('selected', state.detail?.id === issue.id); row.setAttribute('aria-label', `${issue.title}，${statuses[issue.status] || issue.status}`); const title = el('td'), meta = el('div', 'feedback-meta'); meta.append(el('span', '', issue.softwareName), el('span', '', categories[issue.category] || issue.category)); meta.append(el('span', '', feedbackSources[issue.source] || issue.source), el('span', '', issue.appVersion || '未提供版本'), el('span', '', issue.reporterName || '匿名用户'), el('span', '', `${issue.attachmentCount} 个附件`)); title.append(el('strong', 'feedback-title', issue.title), el('p', 'feedback-preview', issue.bodyPreview), meta); const status = el('td'); status.append(badge(issue.status)); const updated = el('td', 'feedback-time', date(issue.updatedUtc, true)); updated.title = date(issue.updatedUtc); row.append(title, status, updated); const choose = () => loadDetail(issue.id); row.addEventListener('click', choose); row.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); } }); tbody.append(row); }
     table.append(tbody); const pagination = el('div', 'pagination'), buttons = el('div', 'page-buttons'), pages = Math.max(1, Math.ceil(result.total / result.pageSize));
     const prev = button('← 上一页', 'button secondary compact', () => { state.filters.page = Math.max(1, state.filters.page - 1); loadFeedback(); }); prev.disabled = result.page <= 1;
     const next = button('下一页 →', 'button secondary compact', () => { state.filters.page++; loadFeedback(); }); next.disabled = result.page >= pages;
@@ -229,14 +262,14 @@ async function loadFeedback() {
 async function loadDetail(id) {
   const ui = state.feedbackUI; if (!ui || state.view !== 'feedback' || ui.ticket !== state.renderTicket) return;
   const ticket = ++state.detailTicket; ui.detail.replaceChildren(loading());
-  try { const item = await api(`/api/v1/manage/feedback/${encodeURIComponent(id)}`); if (ticket !== state.detailTicket || ui.ticket !== state.renderTicket) return; state.detail = item; renderDetail(item, ui.detail); ui.body.querySelectorAll('tr[data-id]').forEach(row => row.classList.toggle('selected', row.dataset.id === id)); if (matchMedia('(max-width: 1200px)').matches) ui.detail.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  try { const item = await api(`/api/v1/manage/feedback/${encodeURIComponent(id)}`); if (ticket !== state.detailTicket || ui.ticket !== state.renderTicket) return; state.detail = item; renderDetail(item, ui.detail); ui.body.querySelectorAll('tr[data-id]').forEach(row => row.classList.toggle('selected', row.dataset.id === id)); if (matchMedia('(max-width: 1699px)').matches) ui.detail.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   catch (error) { if (ticket === state.detailTicket && ui.ticket === state.renderTicket && state.user) ui.detail.replaceChildren(errorCard(error, () => loadDetail(id))); }
 }
 function attachmentUrl(value) { try { const url = new URL(value, location.origin); return url.origin === location.origin && /^\/api\//.test(url.pathname) ? url.href : null; } catch { return null; } }
 function renderDetail(item, target) {
-  const top = el('div', 'detail-topline'); top.append(badge(item.status), badge(categories[item.category] || item.category, 'category'));
+  const top = el('div', 'detail-topline'); top.append(badge(item.status), badge(categories[item.category] || item.category, 'category'), badge(feedbackSources[item.source] || item.source, 'category'), button('返回列表 ↑', 'text-button', () => state.feedbackUI?.body.scrollIntoView({ behavior: 'smooth', block: 'start' })));
   const software = el('div', 'detail-software'); software.append(el('span', '', '▦'), el('span', '', `${item.softwareName} · ${item.appVersion || '未提供版本'}`));
-  const body = el('div', 'detail-body', item.body), metadata = facts([['提交者', item.reporterName || '匿名用户'], ['软件版本', item.appVersion], ['操作系统', item.osDescription], ['系统架构', [item.osArchitecture, item.processArchitecture].filter(Boolean).join(' / ')], ['创建时间', date(item.createdUtc)], ['更新时间', date(item.updatedUtc)]]);
+  const body = el('div', 'detail-body', item.body), metadata = facts([['所属软件', item.softwareName], ['软件 ID', item.softwareId], ['反馈 ID', item.id], ['接入来源', feedbackSources[item.source] || item.source], ['提交者', item.reporterName || '匿名用户'], ['软件版本', item.appVersion], ['操作系统', item.osDescription], ['系统架构', [item.osArchitecture, item.processArchitecture].filter(Boolean).join(' / ')], ['创建时间', date(item.createdUtc)], ['更新时间', date(item.updatedUtc)]]);
   target.replaceChildren(top, el('h2', '', item.title), software, body);
   if (item.rejectionReason) { const note = el('div', 'rejection-note'); note.append(el('strong', '', '拒绝原因'), document.createTextNode(item.rejectionReason)); target.append(note); }
   target.append(el('div', 'detail-section-label', '反馈资料'), metadata);

@@ -75,6 +75,7 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("feedback", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = context.RequestServices.GetRequiredService<ServerOptions>().IpRequestsPerMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
     options.AddPolicy("account", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
 });
+builder.Services.AddSingleton<FeedbackRegistration>();
 builder.Services.AddFeedbackModule().AddDistributionModule();
 var app = builder.Build();
 _ = app.Services.GetRequiredService<DataDirectoryLease>();

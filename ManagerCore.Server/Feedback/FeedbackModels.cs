@@ -20,6 +20,7 @@ public sealed class FeedbackRecord
     public FeedbackCategory Category { get; set; }
     public string Title { get; set; } = "";
     public string Body { get; set; } = "";
+    public string Source { get; set; } = "api";
     public string? ReporterName { get; set; }
     public string? AppVersion { get; set; }
     public string? OsDescription { get; set; }

@@ -12,7 +12,7 @@ try
 {
     if (args.Length == 0 || args[0] is "help" or "--help")
     {
-        Console.WriteLine("submit --server URL --software GUID --title TEXT --body TEXT --state PATH [--category Problem|Suggestion|Experience|Other] [--file PATH ...]\nsend|query|close --state PATH\nThe state file contains the private feedback token. Do not share or commit it.");
+        Console.WriteLine("submit --server URL --software GUID --title TEXT --body TEXT --state PATH [--registration-file PATH] [--category Problem|Suggestion|Experience|Other] [--file PATH ...]\nsend|query|close --state PATH\nThe state file contains the private feedback token. Do not share or commit it.");
         return 0;
     }
     var command = args[0];
@@ -30,6 +30,15 @@ try
     if (command == "submit")
     {
         if (File.Exists(statePath)) throw new ArgumentException("State already exists. Use send --state to retry the original request; use another state file for new feedback.");
+        RegistrationConfig? registration = null;
+        if (values.TryGetValue("--registration-file", out var registrationPath))
+        {
+            registration = JsonSerializer.Deserialize<RegistrationConfig>(await File.ReadAllTextAsync(registrationPath), json) ?? throw new ArgumentException("Invalid registration file.");
+            if (string.IsNullOrWhiteSpace(registration.RegistrationToken)) throw new ArgumentException("Missing registrationToken.");
+            values.TryAdd("--server", registration.Server);
+            values.TryAdd("--software", registration.SoftwareId.ToString());
+            if (Guid.Parse(Required("--software")) != registration.SoftwareId || new Uri(Required("--server")).GetLeftPart(UriPartial.Authority) != new Uri(registration.Server).GetLeftPart(UriPartial.Authority)) throw new ArgumentException("Registration must match the server and software.");
+        }
         var server = new Uri(Required("--server").TrimEnd('/') + "/", UriKind.Absolute);
         if (server.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(server.UserInfo) || server.AbsolutePath != "/" || !string.IsNullOrEmpty(server.Query)) throw new ArgumentException("Server must be an HTTP(S) origin without credentials or a path.");
         var software = Guid.Parse(Required("--software"));
@@ -45,7 +54,7 @@ try
             values.GetValueOrDefault("--reporter"), values.GetValueOrDefault("--app-version"), RuntimeInformation.OSDescription,
             RuntimeInformation.OSArchitecture.ToString(), RuntimeInformation.ProcessArchitecture.ToString());
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        state = new(server.ToString(), token, metadata, files, null);
+        state = new(server.ToString(), token, metadata, files, null, registration?.RegistrationToken);
         await SaveState(statePath, state, replace: false);
         Console.WriteLine("Saved submission ID and token before sending. Reuse this state file if the connection fails.");
     }
@@ -68,6 +77,7 @@ try
         }
         var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/feedback");
         request.Headers.Add("X-Feedback-Token", state.Token);
+        if (command is "submit" or "send" && state.RegistrationToken is { Length: > 0 }) request.Headers.Add("X-Software-Registration", state.RegistrationToken);
         try
         {
             if (state.Files.Count == 0) request.Content = new StringContent(JsonSerializer.Serialize(state.Metadata, json), Encoding.UTF8, "application/json");
@@ -162,4 +172,5 @@ catch (Exception error)
 record Metadata(Guid SoftwareId, Guid SubmissionId, string Category, string Title, string Body, string? ReporterName,
     string? AppVersion, string? OsDescription, string? OsArchitecture, string? ProcessArchitecture);
 record StoredFile(string Path, string Name, long Size, string Sha256);
-record ClientState(string Server, string Token, Metadata Metadata, List<StoredFile> Files, Guid? ReceiptId);
+record ClientState(string Server, string Token, Metadata Metadata, List<StoredFile> Files, Guid? ReceiptId, string? RegistrationToken = null);
+record RegistrationConfig(string Server, Guid SoftwareId, string RegistrationToken);
