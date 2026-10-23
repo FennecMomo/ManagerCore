@@ -22,7 +22,7 @@ dotnet run --project .\ManagerCore.Server -- --data-dir "$env:LOCALAPPDATA\Manag
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1
 ```
 
-输出为 `dist\ManagerCore-win-x64` 和 `dist\ManagerCore-0.8.1-win-x64.zip`，包含 SHA-256 文件清单及客户端更新 SDK。安装和升级脚本需要管理员权限；本仓库的脚本和本机测试不表示已完成 Windows 服务、防火墙、重启或第二台电脑的现场验收。参见 [Windows 部署说明](docs/windows-deployment.md) 和 [验收清单](docs/acceptance.md)。
+输出为 `dist\ManagerCore-win-x64` 和 `dist\ManagerCore-0.8.1-win-x64.zip`，包含 SHA-256 文件清单及客户端更新 SDK。安装和升级脚本需要管理员权限。本机已于 2026-10-23 实际安装 Windows 服务并设置开机延迟自动启动，日常使用无需再手动运行 dist 内 EXE；电脑重启与第二台设备验证尚未执行。参见 [Windows 部署说明](docs/windows-deployment.md)、[验收记录](docs/acceptance.md) 和 [待测试清单](docs/pending-tests.md)。
 
 通用协议、错误码和凭证持久化要求见 [反馈 API](docs/feedback-api.md)。客户端示例用法见 [接入示例](examples/FeedbackClient/README.md)。
 

@@ -2,6 +2,13 @@
 
 自动化检查和隔离本机 HTTP 验证证明本地构建与协议行为。Windows 服务、防火墙、LocalService 权限、重启启动，以及第二台局域网设备的访问属于额外环境验收；除非记录实际执行结果，不标记为完成。源码 DOM 检查不代表真实浏览器视觉验收。
 
+## Windows 服务与开机自启配置（2026-10-23）
+
+- 本轮只执行必要的部署与启动冒烟，没有扩大为全面、效果或安全性测试。只读排查确认原先没有 ManagerCore 服务或对应启动任务，普通后台进程也未运行。
+- 安装前完整备份原程序和数据到 `.local/backups/before-service-install-20261023-110102`。实际安装现有 0.8.1 包，服务名 `ManagerCore`，`Running`、`StartMode=Auto`、`DelayedAutoStart=1`，账户 `NT AUTHORITY\LocalService`；此次启动 PID68168。程序位于 `C:\Program Files\ManagerCore`，沿用 `C:\ProgramData\ManagerCore`，原身份密钥摘要保留。
+- 服务 PID 实际监听 `0.0.0.0:80/5088`，`http://root.internal` 首页 200、ready 0.8.1、公开目录可读，既有 Agent 连接可读取原账号的软件。没有重新构建程序或执行全量回归。
+- 已配置开机延迟自动启动，但没有重启电脑，因此重启后的启动结果仍为未测试。第二台设备、服务账户下完整业务写入及浏览器最终保存文件也未在本轮执行；已列入 [待测试清单](pending-tests.md)，由用户安排。
+
 ## 0.8.1 目录布局、网站入口与接入内容整理（2026-10-22）
 
 - 实际 in-app Browser 先查看 `root.internal/#catalog`：1280px 原固定宽高比挤压文件行，390px 原强制两列拥挤。保留现有风格，移除固定比例与压缩，桌面自适应列、600px 以下单列，卡片顶/正文/底分区，底部操作对齐。标题/简介为预览截断，完整内容保留提示。

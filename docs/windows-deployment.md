@@ -1,16 +1,24 @@
 # Windows 部署、升级与恢复
 
-ManagerCore 0.7.1 提供 Windows x64 自包含包和 Windows PowerShell 5.1 脚本。固定服务名为 `ManagerCore`，固定程序目录 `%ProgramFiles%\ManagerCore`，默认数据目录 `%ProgramData%\ManagerCore`，默认端口 `5088`。服务使用 `NT AUTHORITY\LocalService`，延迟自动启动；入站防火墙仅允许 Private 网络的 LocalSubnet 来源。实际服务注册、ACL、防火墙和重启效果必须在管理员环境验收。
+ManagerCore 0.8.1 提供 Windows x64 自包含包和 Windows PowerShell 5.1 脚本。固定服务名为 `ManagerCore`，固定程序目录 `%ProgramFiles%\ManagerCore`，默认数据目录 `%ProgramData%\ManagerCore`，默认端口 `5088`。服务使用 `NT AUTHORITY\LocalService`，延迟自动启动；入站防火墙仅允许 Private 网络的 LocalSubnet 来源。实际服务注册与重启后的启动结果分别记录。
+
+## 本机部署记录（2026-10-23）
+
+此前仅从 `E:\etc\ManagerCore\dist\ManagerCore-win-x64` 普通后台启动，没有注册服务，因而不能随系统开机恢复。本次已使用现有 0.8.1 运行包实际安装 `ManagerCore` Windows 服务，并确认 `Running`、`StartMode=Auto`、`DelayedAutoStart=1`。服务以 `LocalService` 运行，程序路径为 `C:\Program Files\ManagerCore\ManagerCore.Server.exe`，继续使用原数据目录 `C:\ProgramData\ManagerCore`，监听 80 和 5088。
+
+安装前已完整备份原程序与数据到 `E:\etc\ManagerCore\.local\backups\before-service-install-20261023-110102`，保留原身份密钥；没有创建新数据库替代旧数据。必要冒烟已确认 `http://root.internal` 首页、ready 0.8.1、公开目录和既有 Agent 连接可用。后续日常运行由 Windows 服务负责，无需再手动运行 dist 内 EXE；升级同样使用本文件的服务安装流程。
+
+本次未重启电脑，不能将开机启动效果列为已验证；待安排内容见 [待测试清单](pending-tests.md)。
 
 ## 发布包
 
 在源代码目录执行：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1 -Version 0.7.1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish.ps1 -Version 0.8.1
 ```
 
-输出目录 `dist\ManagerCore-win-x64`，ZIP 为 `dist\ManagerCore-0.7.1-win-x64.zip`。包内 `ManagerCore.package.json` 记录产品名、版本、全部文件大小和 SHA-256。安装脚本逐项校验，拒绝包内未列出的文件、越界路径和重解析点。发布脚本覆盖旧输出前也校验包标记；无标记的非空输出需要人工检查后另行移动，不能盲删。
+输出目录 `dist\ManagerCore-win-x64`，ZIP 为 `dist\ManagerCore-0.8.1-win-x64.zip`。包内 `ManagerCore.package.json` 记录产品名、版本、全部文件大小和 SHA-256。安装脚本逐项校验，拒绝包内未列出的文件、越界路径和重解析点。发布脚本覆盖旧输出前也校验包标记；无标记的非空输出需要人工检查后另行移动，不能盲删。
 
 ## 安装或升级
 
